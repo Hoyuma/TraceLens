@@ -151,7 +151,7 @@ describe('エクスポート: 機密情報', () => {
     const zip = unzipSync(zipExport(r));
     const whole = Object.values(zip).map((u) => strFromU8(u)).join('\n');
     expect(whole).not.toContain(ORIGINAL_IMAGE);
-    expect(strFromU8(zip[`tracelens-export/screenshots/step-0001-${steps[0].id}.png`])).toBe(`${RENDERED}:1`);
+    expect(strFromU8(zip[`tracelens-export/screenshots/step-0001-${steps[0].id}.2-after.png`])).toBe(`${RENDERED}:1`);
     expect(JSON.parse(textOf(r, 'steps.json')).steps[0].artifacts.screenshot.maskedRegionCount).toBe(1);
   });
 

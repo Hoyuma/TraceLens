@@ -3,6 +3,54 @@
 const everSensitive = new WeakSet<Element>();
 const SENSITIVE_AUTOCOMPLETE = /(password|one-time-code|cc-number|cc-csc|cc-exp)/i;
 
+// ---- 隠し項目のトークン -----------------------------------------------------------
+// ログイン中の通信を守る値（CSRF トークンなど）は、人には見えないまま input[type=hidden] や meta に入っている。
+// 隠し項目をすべて落とすと、行の日付や ID など画面構造の理解に必要な値も失われるため、
+// 名前か値がトークンらしいものだけを保存しない（推定であり、すべてを検出できる保証はない）。
+
+/** 保存しなかった値の位置に付ける印（値そのものは残さない） */
+export const TOKEN_REDACTED_ATTR = 'data-tracelens-redacted';
+const TOKEN_NAME = /csrf|xsrf|token|nonce|authenticity|__viewstate|__eventvalidation|session[-_]?(?:id|key)|^j?sid$|phpsessid|saml(?:request|response)|relaystate|assertion|secret|credential|api[-_]?key/i;
+/** 値ではなく、トークンの項目名・ヘッダー名を入れる meta（例: csrf-param, _csrf_header） */
+const TOKEN_META_LABEL = /(?:param|parameter|header)(?:[-_]?name)?$/i;
+
+/** 値の形がトークンらしいか（空白なし・20 文字以上で英字と数字が混ざる。日付・短い ID・文章・URL・パスは含めない） */
+export function looksLikeTokenValue(v: string): boolean {
+  return v.length >= 20 && /^[A-Za-z0-9+/_=.~-]+$/.test(v) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/^[./]/.test(v);
+}
+
+/** 隠し項目がトークンか（名前・ID・値の形による推定） */
+export function isTokenField(f: { type?: string | null; name?: string | null; id?: string | null; value?: string | null }): boolean {
+  if ((f.type ?? '').toLowerCase() !== 'hidden') return false;
+  return TOKEN_NAME.test(f.name ?? '') || TOKEN_NAME.test(f.id ?? '') || looksLikeTokenValue(f.value ?? '');
+}
+
+/** meta の content がトークンか（名前による推定） */
+export function isTokenMeta(name: string | null | undefined): boolean {
+  return !!name && TOKEN_NAME.test(name) && !TOKEN_META_LABEL.test(name);
+}
+
+const attrOf = (tag: string, name: string): string | null => new RegExp(`\\s${name}="([^"]*)"`, 'i').exec(tag)?.[1] ?? null;
+
+/**
+ * 保存済みの HTML（domSerialize の出力。属性は必ず二重引用符）から、トークンの値を取り除く。
+ * この判定を入れる前に記録したデータと、取り込んだデータを出力するときに使う。
+ */
+export function redactTokensInHtml(html: string): { html: string; count: number } {
+  let count = 0;
+  const out = html.replace(/<(input|meta)\b(?:[^>"]|"[^"]*")*>/gi, (tag, kind: string) => {
+    const isInput = kind.toLowerCase() === 'input';
+    const attr = isInput ? 'value' : 'content';
+    const value = attrOf(tag, attr);
+    if (!value) return tag;
+    const token = isInput ? isTokenField({ type: attrOf(tag, 'type'), name: attrOf(tag, 'name'), id: attrOf(tag, 'id'), value }) : isTokenMeta(attrOf(tag, 'name'));
+    if (!token) return tag;
+    count++;
+    return tag.replace(new RegExp(`\\s${attr}="[^"]*"`, 'i'), ` ${TOKEN_REDACTED_ATTR}="token"`);
+  });
+  return { html: out, count };
+}
+
 export const REDACTED_NOTE = 'パスワード等の機密欄のため値を保存しない';
 
 export function isSensitiveField(el: Element | null | undefined): boolean {
@@ -11,6 +59,11 @@ export function isSensitiveField(el: Element | null | undefined): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag !== 'input' && tag !== 'textarea') return false;
   const type = (el.getAttribute('type') || '').toLowerCase();
+  if (tag === 'input' && type === 'hidden') {
+    if (!isTokenField({ type, name: el.getAttribute('name'), id: el.getAttribute('id'), value: (el as HTMLInputElement).value || el.getAttribute('value') })) return false;
+    everSensitive.add(el);
+    return true;
+  }
   const ac = el.getAttribute('autocomplete') || '';
   if (type === 'password' || SENSITIVE_AUTOCOMPLETE.test(ac)) {
     // 「パスワードを表示」で type=text に切り替わった後も機密として扱い続ける

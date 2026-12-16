@@ -131,26 +131,28 @@ describe('再生時の URL の置き換え', () => {
 });
 
 describe('押下時の画面の出力', () => {
-  it('別ファイル（.press.png）で出力し、参照が壊れない。対象外・未取得は path null と理由', async () => {
+  it('別ファイル（.1-press.png）で出力し、参照が壊れない。対象外・未取得は path null と理由', async () => {
     const s1 = mkStep(1, { pressScreenshot: { status: 'captured', artifactId: 'press_a', pressAt: '2026-11-16T10:00:00.900Z', captureStartedAt: '2026-11-16T10:00:00.910Z', capturedAt: '2026-11-16T10:00:00.990Z', notes: ['注記'] } });
     const s2 = mkStep(2, { pressScreenshot: { status: 'skipped', reasonCode: 'rate-limited', reason: '上限' } });
     const press: Artifact = { id: 'press_a', scenarioId: 'scn_1', stepId: s1.id, type: 'screenshot', capturedAt: '2026-11-16T10:00:00.990Z', phase: 'at-press', includeInExport: true, blob: new Blob(['ORIGINAL-PRESS']), masks: [{ x: 0, y: 0, width: 5, height: 5 }], meta: { targetRectAtCapture: null } };
     const r = await buildExport({ project: mkProject(), scenario: mkScenario(), steps: [s1, s2], artifacts: [...mkArtifacts(s1), ...mkArtifacts(s2), press], rules: [], exportedAt: '2026-11-16T12:00:00.000Z', toolVersion: '0.1.0', renderImage: renderStub });
     const sj = JSON.parse(r.files.find((f) => f.path === 'steps.json')!.text!);
     const p1 = sj.steps[0].artifacts.pressScreenshot;
-    expect(p1).toMatchObject({ status: 'captured', path: `screenshots/step-0001-${s1.id}.press.png`, pressAt: '2026-11-16T10:00:00.900Z', maskedRegionCount: 1 });
+    expect(p1).toMatchObject({ status: 'captured', path: `screenshots/step-0001-${s1.id}.1-press.png`, pressAt: '2026-11-16T10:00:00.900Z', maskedRegionCount: 1 });
     const f = r.files.find((x) => x.path === p1.path)!;
     expect(strFromU8(f.bytes!)).toBe('RENDERED:1'); // 原本ではなく再エンコード結果
     expect(sj.steps[1].artifacts.pressScreenshot).toMatchObject({ path: null, status: 'skipped', reason: '上限' });
     expect(r.brokenReferences).toEqual([]);
-    expect(validateReferences([{ path: 'README.md', text: 'screenshots/step-0001-x.press.png' }])).toEqual(['README.md -> screenshots/step-0001-x.press.png']);
+    expect(validateReferences([{ path: 'README.md', text: 'screenshots/step-0001-x.1-press.png screenshots/step-0001-x.2-after.png' }])).toEqual(['README.md -> screenshots/step-0001-x.1-press.png', 'README.md -> screenshots/step-0001-x.2-after.png']);
   });
 });
 
 describe('出力ダイアログの画像と手順の対応', () => {
-  it('.press.png は押下時の画面の成果物、.png は操作後の画面の成果物を指す', () => {
+  it('.1-press.png（旧形式は .press.png）は押下時の画面の成果物、.2-after.png と .png はそれ以外の画面の成果物を指す', () => {
     const s = mkStep(3, { id: 'stp_abc_1', pressScreenshot: { status: 'captured', artifactId: 'press_stp_abc_1' } });
     expect(exportImageTarget('screenshots/step-0003-stp_abc_1.press.png', [s])).toEqual({ stepId: 'stp_abc_1', press: true, artifactId: 'press_stp_abc_1' });
+    expect(exportImageTarget('screenshots/step-0003-stp_abc_1.1-press.png', [s])).toEqual({ stepId: 'stp_abc_1', press: true, artifactId: 'press_stp_abc_1' });
+    expect(exportImageTarget('screenshots/step-0003-stp_abc_1.2-after.png', [s])).toEqual({ stepId: 'stp_abc_1', press: false, artifactId: 'shot_stp_abc_1' });
     expect(exportImageTarget('screenshots/step-0003-stp_abc_1.png', [s])).toEqual({ stepId: 'stp_abc_1', press: false, artifactId: 'shot_stp_abc_1' });
     expect(exportImageTarget('screenshots/step-0003-other.png', [s])).toBeNull();
   });

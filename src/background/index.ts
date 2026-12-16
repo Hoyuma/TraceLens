@@ -6,6 +6,7 @@ import { SCHEMA_VERSION, emptyAnnotation, newId, type Artifact, type ArtifactPha
 import { FULL_PAGE_LIMITS, cropForElement, planScroll, sameRect, type ScannedFrame } from '../shared/capture';
 import { decideBeforeScreenshot } from '../shared/beforeShot';
 import { decidePressShot } from '../shared/pressShot';
+import { CAPTURE_WINDOW_MS, captureWaitMs, type CaptureKind, type CaptureRecord } from '../shared/captureSlot';
 import { applySwitch, decideOnCreated, decideOnRemoved, type TabRef, type TabSwitchState } from '../shared/tabSwitch';
 import { composeFullPage, cropBlob, imageSize } from './imageOps';
 import { addStep, getScenario, getStep, listScenarios, listSteps, patchScenario, patchStep, putArtifact } from '../shared/db';
@@ -14,7 +15,6 @@ import type { ReplayPageMsg, ReplayUiMsg } from '../shared/messages';
 import { EVT_CHANGED, SETTINGS_KEY, STATE_KEY, type RecordSettings, type ScanBeginReply, type ScanEndReply, type ScanScrollReply, type ActiveSession, type ContentMsg, type DomFailure, type DomPayload, type FinishReply, type HelloReply, type PressRectReply, type ShotMetaReply, type StepDraft, type UiMsg, type UiReply } from '../shared/messages';
 
 const LAST_ENDED_KEY = 'tracelens.lastEnded';
-const CAPTURE_MIN_INTERVAL_MS = 600; // captureVisibleTab は毎秒2回まで (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND)
 const iso = (ms: number = Date.now()) => new Date(ms).toISOString();
 
 // ---- 状態 -------------------------------------------------------------------
@@ -118,15 +118,22 @@ async function settlePending(scenarioId: string, sessionId: string, reason: stri
 }
 
 // ---- 画面取得 ---------------------------------------------------------------
-let lastCaptureAt = 0;
+let captures: CaptureRecord[] = [];
+/** 枠が空いていれば確保して 0、空いていなければ待つ時間を返す（判定と確保は同期的に行う） */
+function takeCaptureSlot(kind: CaptureKind): number {
+  const now = Date.now();
+  const w = captureWaitMs(kind, captures, now);
+  if (w <= 0) captures = [...captures.filter((c) => c.atMs + CAPTURE_WINDOW_MS > now), { atMs: now, kind }];
+  return w;
+}
 /**
  * captureVisibleTab の呼び出し枠を待って確保する（押下時の画面の取得と共有するため、確保は同期的に行う）。
  * 戻った直後（同じマイクロタスクの続き）で captureVisibleTab を呼ぶこと。
  */
-async function waitCaptureSlot(): Promise<void> {
+async function waitCaptureSlot(kind: 'shot' | 'retake' | 'scan'): Promise<void> {
   for (;;) {
-    const w = lastCaptureAt + CAPTURE_MIN_INTERVAL_MS - Date.now();
-    if (w <= 0) { lastCaptureAt = Date.now(); return; }
+    const w = takeCaptureSlot(kind);
+    if (w <= 0) return;
     await sleep(w);
   }
 }
@@ -155,9 +162,8 @@ async function startPress(msg: Extract<ContentMsg, { t: 'press' }>, sender: chro
   if (!s || s.status !== 'recording' || sender.tab?.id !== s.tabId || s.pressShot === false) return;
   const capture = async (): Promise<PressCapture> => {
     // 枠を待つと押下時の画面ではなくなるため、空いていなければ取得しない
-    if (lastCaptureAt + CAPTURE_MIN_INTERVAL_MS > Date.now()) return { ok: false, reasonCode: 'rate-limited', reason: '直前の画面取得から間がなく、取得回数の上限（毎秒 2 回）のため、押下時の画面を取得していない' };
-    lastCaptureAt = Date.now();
-    const startedAtMs = lastCaptureAt;
+    if (takeCaptureSlot('press') > 0) return { ok: false, reasonCode: 'rate-limited', reason: '直前の画面取得から間がなく、取得回数の上限（毎秒 2 回）のため、押下時の画面を取得していない' };
+    const startedAtMs = Date.now();
     let dataUrl: string;
     try { dataUrl = await chrome.tabs.captureVisibleTab(s.windowId, { format: 'png' }); } catch (e) { return { ok: false, ...captureErr(e) }; }
     const endedAtMs = Date.now();
@@ -240,7 +246,10 @@ async function getMeta(tabId: number, stepId: string): Promise<ScreenshotMeta> {
   return meta;
 }
 async function doShots(shots: Shot[], epoch: number, final: boolean, timingNote?: string): Promise<void> {
-  const wait = lastCaptureAt + CAPTURE_MIN_INTERVAL_MS - Date.now();
+  // 取得済みの手順の撮り直しだけなら、次の押下のために枠を譲る
+  const retake = !final && (await Promise.all(shots.map((x) => getStep(x.stepId)))).every((st) => st?.screenshot.status === 'captured');
+  const kind = retake ? 'retake' : 'shot';
+  const wait = captureWaitMs(kind, captures, Date.now());
   if (wait > 0) await sleep(wait);
   const s = await getS();
   if (!s) return failShots(shots, 'not-recording', '記録が終了していたため画面を取得していない');
@@ -256,7 +265,7 @@ async function doShots(shots: Shot[], epoch: number, final: boolean, timingNote?
   if (shots.some((x) => x.method === 'element')) await sleep(160);
   let dataUrl: string;
   try {
-    await waitCaptureSlot(); // 押下時の画面の取得と枠を共有する
+    await waitCaptureSlot(kind); // 押下時の画面の取得と枠を共有する
     dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
   } catch (e) {
     const r = captureErr(e);
@@ -450,13 +459,13 @@ async function runFullPage(tabId: number, begin: ScanBeginReply, epoch: number, 
     if (Math.abs(r.scrollY - y) > 2 && Math.abs(r.scrollY - maxY) > 2) { fail = { code: 'scroll-mismatch', reason: '指定したスクロール位置へ移動できなかった（ユーザーのスクロールなど）ため、取得を破棄した' }; break; }
     if (Math.abs(r.pageHeight - (begin.pageHeight ?? 0)) > 2) heightChanged = true;
     if (frames.length && frames[frames.length - 1].scrollY === r.scrollY) continue;
-    const wait = lastCaptureAt + CAPTURE_MIN_INTERVAL_MS - Date.now();
+    const wait = captureWaitMs('scan', captures, Date.now());
     if (wait > 0) await sleep(wait);
     if ((fail = await check())) break;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) { fail = { code: 'tab-gone', reason: '対象タブが閉じられたため、取得を中止した' }; break; }
     let url: string;
-    try { await waitCaptureSlot(); url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }); } catch (e) {
+    try { await waitCaptureSlot('scan'); url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }); } catch (e) {
       const m = String((e as Error)?.message || e);
       fail = { code: /permission|activeTab|all_urls/i.test(m) ? 'no-permission' : 'capture-error', reason: `画面取得に失敗: ${m}` }; break;
     }
