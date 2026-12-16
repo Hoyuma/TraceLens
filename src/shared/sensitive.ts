@@ -59,13 +59,10 @@ export function isSensitiveField(el: Element | null | undefined): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag !== 'input' && tag !== 'textarea') return false;
   const type = (el.getAttribute('type') || '').toLowerCase();
-  if (tag === 'input' && type === 'hidden') {
-    if (!isTokenField({ type, name: el.getAttribute('name'), id: el.getAttribute('id'), value: (el as HTMLInputElement).value || el.getAttribute('value') })) return false;
-    everSensitive.add(el);
-    return true;
-  }
   const ac = el.getAttribute('autocomplete') || '';
-  if (type === 'password' || SENSITIVE_AUTOCOMPLETE.test(ac)) {
+  // 隠し項目のトークンの判定は、type・autocomplete の判定に加えるもので、置き換えるものではない
+  const token = tag === 'input' && type === 'hidden' && isTokenField({ type, name: el.getAttribute('name'), id: el.getAttribute('id'), value: (el as HTMLInputElement).value || el.getAttribute('value') });
+  if (type === 'password' || SENSITIVE_AUTOCOMPLETE.test(ac) || token) {
     // 「パスワードを表示」で type=text に切り替わった後も機密として扱い続ける
     everSensitive.add(el);
     return true;

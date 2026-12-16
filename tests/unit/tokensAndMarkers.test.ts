@@ -33,6 +33,14 @@ describe('隠し項目のトークン', () => {
     expect(r.formState[0].value).toBeUndefined();
   });
 
+  it('名前と値がトークンらしくなくても、機密の autocomplete が付いた隠し項目は保存しない', () => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = '<input type="hidden" autocomplete="one-time-code" name="otp" value="123456"><input type="hidden" autocomplete="cc-number" name="n" value="4111">';
+    const r = serializeDom(document);
+    expect(JSON.stringify(r)).not.toMatch(/123456|4111/);
+    expect(r.formState.map((f) => f.redacted)).toEqual([true, true]);
+  });
+
   it('保存済みの HTML から取り除き、属性値の中の > や、対象でない要素を壊さない', () => {
     const html = `<p title="a > b">x</p><input name="memo" type="text" value="${TOKEN}"><input data-x="1 > 0" type="hidden" name="trToken" value="abc" data-tracelens-ref="2"><meta name="csrf-token" content="zz">`;
     const r = redactTokensInHtml(html);
