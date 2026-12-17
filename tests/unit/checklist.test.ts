@@ -91,3 +91,55 @@ describe('画面', () => {
     expect((await getScenario('scn_c'))?.checklist).toEqual({ success: { status: 'recorded' }, many: { status: 'not-applicable' }, failure: { status: 'unchecked', note: '起こせない' } });
   });
 });
+
+describe('画面: 保存待ちのメモと、ほかの画面への知らせ', () => {
+  const flush = async (ms = 20) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); };
+  const typeNote = async (id: string, v: string) => {
+    const el = document.querySelector(`[data-id="${id}"] [data-testid="checklist-note"]`) as HTMLInputElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+
+  it('メモを書いてすぐ画面を閉じても、元のシナリオに保存する', async () => {
+    await putScenario(mkScenario('scn_u'));
+    document.body.innerHTML = '<div id="r2"></div>';
+    const { Checklist } = await import('../../src/ui/Checklist');
+    const root = createRoot(document.getElementById('r2')!);
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_u' })); });
+    await flush();
+    await typeNote('undo', '閉じる直前');
+    await act(async () => { root.unmount(); });
+    await flush(50);
+    expect((await getScenario('scn_u'))?.checklist?.undo).toEqual({ status: 'unchecked', note: '閉じる直前' });
+  });
+
+  it('シナリオを切り替えても、保存待ちのメモは元のシナリオに保存し、切り替え先には書かない', async () => {
+    await putScenario(mkScenario('scn_a')); await putScenario(mkScenario('scn_b'));
+    document.body.innerHTML = '<div id="r3"></div>';
+    const { Checklist } = await import('../../src/ui/Checklist');
+    const root = createRoot(document.getElementById('r3')!);
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_a' })); });
+    await flush();
+    await typeNote('many', 'A のメモ');
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_b' })); });
+    await flush(600);
+    expect((await getScenario('scn_a'))?.checklist?.many?.note).toBe('A のメモ');
+    expect((await getScenario('scn_b'))?.checklist).toBeUndefined();
+    await act(async () => { root.unmount(); });
+  });
+
+  it('保存したら、ほかの画面へ変更を知らせる', async () => {
+    await putScenario(mkScenario('scn_n'));
+    document.body.innerHTML = '<div id="r4"></div>';
+    const { Checklist } = await import('../../src/ui/Checklist');
+    const root = createRoot(document.getElementById('r4')!);
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_n' })); });
+    await flush();
+    const send = chrome.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>;
+    send.mockClear();
+    const sel = document.querySelector('[data-id="initial"] [data-testid="checklist-status"]') as HTMLSelectElement;
+    await act(async () => { sel.value = 'recorded'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+    expect(send).toHaveBeenCalledWith({ t: 'evt:changed' });
+    await act(async () => { root.unmount(); });
+  });
+});
