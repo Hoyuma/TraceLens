@@ -60,6 +60,27 @@ describe('画面ごとのまとめ', () => {
     expect(list[0].controls[0].labelCandidates).toEqual(['ユーザー']);
   });
 
+  it('直列化した open Shadow DOM（入れ子を含む）の入力欄・ボタン・表も一覧にし、ラベルの対応は範囲の中で引く', () => {
+    const html = `<html><body><h1>外</h1><x-form><template shadowrootmode="open">
+      <label for="code">コード</label><input id="code" name="code" required>
+      <x-inner><template shadowrootmode="open"><span id="lb">数量</span><input aria-labelledby="lb" name="qty"><button>確定</button>
+        <table><tr><th>品目</th><th>数</th></tr><tr><td>a</td><td>1</td></tr></table></template></x-inner>
+    </template></x-form><label for="code">外のラベル</label><template><input name="inert"></template></body></html>`;
+    const [s] = summarizeScreens([snap(1, html)], parse);
+    expect(s.controls.map((c) => [c.name, c.labelCandidates])).toEqual([['code', ['コード']], ['qty', ['数量']]]);
+    expect(s.controls[0].required).toBe(true);
+    expect(s.buttons.map((b) => b.text)).toEqual(['確定']);
+    expect(s.tables).toEqual([{ columns: ['品目', '数'], maxBodyRows: 1, seenInSteps: [1] }]);
+  });
+
+  it('選択肢は整理した形で重複を判定する（長い値・空白の違う値を観測のたびに足さない）', () => {
+    const long = 'L'.repeat(SCREEN_LIMITS.text + 20);
+    const sel = `<select name="s"><option value="${long}">  長い   選択肢 </option><option value="b">b</option></select>`;
+    const [s] = summarizeScreens([snap(1, sel + sel), snap(2, sel)], parse);
+    expect(s.controls[0].options).toHaveLength(2);
+    expect(s.controls[0].options![0]).toEqual({ value: `${'L'.repeat(SCREEN_LIMITS.text)}…`, label: '長い 選択肢' });
+  });
+
   it('選択肢は上限で打ち切り、打ち切ったことを残す', () => {
     const opts = Array.from({ length: SCREEN_LIMITS.options + 5 }, (_, i) => `<option value="${i}">${i}</option>`).join('');
     const [s] = summarizeScreens([snap(1, `<select name="many">${opts}</select>`)], parse);
