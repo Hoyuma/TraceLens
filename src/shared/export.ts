@@ -514,6 +514,7 @@ function replayLines(st: Step): string[] {
   if (!r && st.kind !== 'wait' && st.kind !== 'prefill') return [];
   const L: string[] = ['- 再生設定:'];
   if (r?.skip) L.push('  - 再生しない（skip）');
+  if (r?.pauseBefore) L.push('  - 停止位置: 再生はこの手順の前で一時停止する（人が確かめてから続ける）');
   const redacted = st.value?.kind === 'redacted' || !!st.value?.redacted;
   if (r?.valueTemplate !== undefined) L.push(`  - 値テンプレート: \`${md(r.valueTemplate)}\`${redacted ? '（機密欄。secret の変数の値を再生の開始時に与えて入力する。値は保存・出力していない）' : ''}`);
   else if (st.kind === 'prefill') L.push('  - 値: 入力済みの値をそのまま使う（書き込まない。空なら人の操作を待つ）');

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { buildReplayPlan, planVariableNames, preflight, type ReplayAction, type ReplayRun } from '../shared/replay';
+import { planVariableNames, preflight, type ReplayRun } from '../shared/replay';
 import type { ActiveReplay, ActiveSession, ReplayUiMsg } from '../shared/messages';
 import { orderedSteps } from '../shared/steps';
 import { stepSummary } from '../shared/describe';
 import { getLang, runStatusLabel, t, trKnown, useI18n } from '../ui/i18n';
 import type { Scenario, Step } from '../shared/types';
 import { sendReplay } from '../ui/common';
-import { REPLAY_TARGET_LABEL, replayTargetLabel, planOriginPatterns, replayOptionsFor, resultCounts, type ReplayTarget } from './logic';
+import { FULL_RANGE, REPLAY_TARGET_LABEL, replayPlanFor, replayTargetLabel, planOriginPatterns, resultCounts, type ReplayRange, type ReplayTarget } from './logic';
 import { fmtDateTime } from './ResultViews';
 import { UrlRewriteEditor } from './UrlRewriteEditor';
 import { Help } from '../ui/Help';
@@ -23,6 +23,9 @@ interface Props {
   onGoEdit: (stepId: string) => void;
   onSelectStep: (stepId: string) => void;
   onChanged?: () => void;
+  /** 再生する範囲（一覧の「ここから」「ここまで」と共有する） */
+  range: ReplayRange;
+  onRange: (r: ReplayRange) => void;
 }
 
 /** 実行時の値が空でないか（secret は空欄を「未入力」とみなす） */
@@ -42,11 +45,12 @@ async function listTabCandidates(): Promise<TabCandidate[]> {
   } catch { return []; }
 }
 
-export function ReplayPanel({ scenario, steps, selId, session, replay, runs, viewRunId, onViewRun, onGoEdit, onSelectStep, onChanged }: Props) {
+export function ReplayPanel({ scenario, steps, selId, session, replay, runs, viewRunId, onViewRun, onGoEdit, onSelectStep, onChanged, range, onRange }: Props) {
   const { lang } = useI18n();
-  const [target, setTarget] = useState<ReplayTarget>('all');
-  const [fromId, setFromId] = useState('');
-  const [toId, setToId] = useState('');
+  const { target, from: fromId, to: toId } = range;
+  const setTarget = (v: ReplayTarget) => onRange({ ...range, target: v });
+  const setFromId = (v: string) => onRange({ ...range, from: v });
+  const setToId = (v: string) => onRange({ ...range, to: v });
   const [values, setValues] = useState<Record<string, string | undefined>>({});
   const [secretInput, setSecretInput] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -61,12 +65,9 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
   const mine = replay?.scenarioId === scenario.id;
   const otherReplay = !!replay && !mine;
 
-  const optsRes = replayOptionsFor(target, { selectedId: selId ?? undefined, fromId: fromId || ordered[0]?.id, toId: toId || ordered.at(-1)?.id });
-  const planRes = useMemo((): { plan: ReplayAction[] } | { error: string } => {
-    if ('error' in optsRes) return { error: optsRes.error };
-    try { return { plan: buildReplayPlan(scenario, steps, optsRes.opts) }; } catch (e) { return { error: (e as Error).message }; }
+  const { optsRes, planRes } = useMemo(() => replayPlanFor(scenario, steps, range, selId),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scenario.id, scenario.urlRewrites, steps, target, selId, fromId, toId]);
+    [scenario.id, scenario.urlRewrites, steps, target, selId, fromId, toId]);
   const plan = 'plan' in planRes ? planRes.plan : [];
 
   const names = useMemo(() => planVariableNames(plan), [plan]);
@@ -192,6 +193,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
                 <button className="primary" data-testid="replay-reauth" data-origin={wr.origin ?? (wr.originUnknown ? '<all_urls>' : '')} disabled={busy} onClick={reauth}>{wr.originUnknown && !wr.origin ? t('rp.reauthAll') : t('rp.reauth')}</button>
               </>}
               {(wr.code === 'paused-by-user' || wr.code === 'step-mode') && <div className="small">{t('rp.pausedHint')}</div>}
+              {wr.code === 'breakpoint' && <div className="small" data-testid="replay-break-hint">{t('rp.breakHint')}</div>}
             </div>
           )}
           <div className="row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
@@ -219,6 +221,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
                 {ordered.map((s) => <option key={s.id} value={s.id}>{s.seq}. {stepSummary(s, lang).slice(0, 24)}</option>)}</select>
             </>)}
           </div>
+          {(target !== 'all') && <button className="link small" data-testid="replay-range-reset" onClick={() => onRange(FULL_RANGE)}>{t('rp.rangeReset')}</button>}
           {(target === 'from-selected' || target === 'only-selected') && <div className="small muted">{t('rp.selectedLabel', { v: selId ? t('rv.step', { seq: steps.find((s) => s.id === selId)?.seq ?? '?' }) : t('rp.selectedNone') })}</div>}
 
           {'error' in planRes && <div className="note err" data-testid="replay-plan-error">{trKnown(planRes.error)}</div>}

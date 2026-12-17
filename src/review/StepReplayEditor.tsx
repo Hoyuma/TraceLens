@@ -29,7 +29,9 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
   // 機密欄の値は secret の変数だけから作る（テンプレートの文字や既定値として保存しないため）
   const secretErr = secret && draft.valueTemplate !== undefined && !isSecretOnlyTemplate(draft.valueTemplate, secretVars.map((v) => v.name)) ? t('sre.secretOnly') : null;
   const errors = [...validateReplayConfig(draft), ...(secretErr ? [secretErr] : [])];
-  const dirty = !sameReplayConfig(step.replay, draft);
+  // 「再生しない」「停止位置」はその場で保存する（一覧・手順の上の欄）。ここでは今の保存値を使い、下書きでは上書きしない
+  const live = { skip: step.replay?.skip, pauseBefore: step.replay?.pauseBefore };
+  const dirty = !sameReplayConfig(step.replay, { ...draft, ...live });
   const useTemplate = draft.valueTemplate !== undefined;
   const undef = undefinedTemplateVariables(draft.valueTemplate, vars);
   const tmplProblems = templateProblems(draft.valueTemplate);
@@ -38,8 +40,10 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
 
   const save = async () => {
     if (errors.length) return;
-    const c = cleanReplayConfig(draft);
-    await patchStep(step.id, (s) => { if (c) s.replay = c; else delete s.replay; });
+    await patchStep(step.id, (s) => {
+      const c = cleanReplayConfig({ ...draft, skip: s.replay?.skip, pauseBefore: s.replay?.pauseBefore });
+      if (c) s.replay = c; else delete s.replay;
+    });
     setMsg(t('sre.saved')); onSaved();
   };
   const addVariable = async (name: string, over: { secret?: boolean } = {}) => {
@@ -51,8 +55,6 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
 
   return (
     <div data-testid="replay-editor">
-      <label className="row" style={{ gap: 4 }}><input type="checkbox" data-testid="replay-skip" checked={!!draft.skip} onChange={(e) => { const on = e.target.checked; set({ skip: on }); }} />{t('sre.skip')} <Help topic="skip" /></label>
-
       {takesValue && (
         <div className="f" style={{ marginTop: 10 }}>
           <span className="small muted">{t('sre.valueTitle')} <Help topic="tpl" /></span>

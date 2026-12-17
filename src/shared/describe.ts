@@ -8,10 +8,10 @@ import { KIND_LABEL, type Step, type StepKind, type WaitCondition } from './type
 export type DescLang = 'ja' | 'en';
 
 const WAIT_KIND_LABEL: Record<WaitCondition['kind'], string> = {
-  none: '待機しない', 'element-present': '要素の出現', 'element-absent': '要素の消失', 'text-present': '文字列の表示', 'url-matches': 'URLの一致', 'dom-quiet': 'DOM変化の静止',
+  none: '待機しない', 'element-present': '要素の出現', 'element-absent': '要素の消失', 'text-present': '文字列の表示', 'url-matches': 'URLの一致', 'dom-quiet': 'DOM変化の静止', 'element-enabled': '要素が押せる状態になる', delay: '指定した時間',
 };
 const WAIT_KIND_LABEL_EN: Record<WaitCondition['kind'], string> = {
-  none: 'No wait', 'element-present': 'Element appears', 'element-absent': 'Element disappears', 'text-present': 'Text is shown', 'url-matches': 'URL matches', 'dom-quiet': 'DOM changes settle',
+  none: 'No wait', 'element-present': 'Element appears', 'element-absent': 'Element disappears', 'text-present': 'Text is shown', 'url-matches': 'URL matches', 'dom-quiet': 'DOM changes settle', 'element-enabled': 'Element becomes enabled', delay: 'Fixed time',
 };
 const KIND_LABEL_EN: Record<StepKind, string> = {
   'session-start': 'Recording started', click: 'Click', input: 'Input', select: 'Select', check: 'Check', key: 'Key',
@@ -28,6 +28,7 @@ export function waitLabel(w: WaitCondition | undefined, lang: DescLang = 'ja'): 
   if (!w) return en ? 'Default (short DOM quiet period)' : '既定（DOM変化の短い静止）';
   const kl = (en ? WAIT_KIND_LABEL_EN : WAIT_KIND_LABEL)[w.kind];
   const v = w.value ? (en ? `${w.isRegex ? 'regex ' : ''}"${w.value}"` : `${w.isRegex ? '正規表現 ' : ''}「${w.value}」`) : '';
+  if (w.kind === 'delay') return `${kl}${w.delayMs ? (en ? ` (${w.delayMs}ms, screen state not checked)` : `（${w.delayMs}ms。画面の状態は確かめない）`) : ''}`;
   if (w.kind === 'dom-quiet') return `${kl}${w.quietMs ? (en ? ` (${w.quietMs}ms)` : `（${w.quietMs}ms）`) : ''}`;
   return `${kl}${v ? `: ${v}` : ''}`;
 }

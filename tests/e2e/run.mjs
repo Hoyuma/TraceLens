@@ -460,6 +460,25 @@ try {
   }
   check('M01', '見る・再生する・AIに渡すを切り替えられ、その画面の操作だけが出る。「？」の説明は画面内に収まる', modes.replayInclude === 0 && modes.replayEditor === 1 && modes.helpBad.length === 0 && modes.listWidths.every((w) => w > 200) && (await review.locator('[data-testid="step-include"]').count()) === rows, JSON.stringify(modes));
 
+  // 再生の画面: 一覧の●（停止位置）と「ここから再生」。範囲外の手順は薄く表示する
+  await review.click('[data-testid="btn-replay"]');
+  const row2 = review.locator('[data-testid="step-row"]').nth(1);
+  const row2Id = await row2.getAttribute('data-step-id');
+  await row2.locator('[data-testid="step-break"]').click(); await sleep(300);
+  const brkOn = (await dump(review)).steps.find((s) => s.id === row2Id)?.replay?.pauseBefore === true;
+  await row2.click({ position: { x: 120, y: 10 } }); await sleep(200);
+  await review.click('[data-testid="range-from-here"]'); await sleep(200);
+  const plannedFirst = await review.locator('[data-testid="step-row"]').first().getAttribute('data-planned');
+  const plannedRow2 = await row2.getAttribute('data-planned');
+  const flagFrom = await row2.locator('[data-testid="flag-range-from"]').count();
+  await review.screenshot({ path: resolve(out, 'review-replay-range.png') });
+  await row2.locator('[data-testid="step-break"]').click(); await sleep(300);
+  await review.click('[data-testid="replay-range-reset"]'); await sleep(200);
+  const brkOff = (await dump(review)).steps.find((s) => s.id === row2Id)?.replay?.pauseBefore !== true;
+  const plannedAfterReset = await review.locator('[data-testid="step-row"]').first().getAttribute('data-planned');
+  check('M02', '再生の画面で、一覧の●で停止位置を付け外しでき、「ここから再生」で範囲外の手順が薄く表示される。「全体に戻す」で戻る', brkOn && brkOff && plannedFirst === 'false' && plannedRow2 === 'true' && flagFrom === 1 && plannedAfterReset === 'true', JSON.stringify({ brkOn, brkOff, plannedFirst, plannedRow2, flagFrom, plannedAfterReset }));
+  await review.click('[data-testid="mode-export"]');
+
   // --- 19. 塗りつぶし・除外・置換 → ZIP 出力 ---
   await review.click(`[data-step-id="${saveId}"]`);
   await review.waitForSelector('[data-testid="shot"] img');
@@ -745,6 +764,38 @@ try {
   check('P16', '再生で起こした操作は記録に混ざらない（手順数が変わらない）', recordedAfter === rsteps.length, `${rsteps.length} -> ${recordedAfter}`);
   const p10run = runs.find((x) => x.status === 'failed' && x.results[0]?.stepId === hoursStepR.id);
   check('P17', '失敗した手順の結果に診断ログ（試したセレクターと件数、フレーム一覧、出来事）が残り、入力値を含まない', !!p10run?.results[0].diag?.attempts?.length && p10run.results[0].diag.attempts.every((a) => a.count === 0) && p10run.results[0].diag.frames?.length >= 1 && p10run.results[0].diag.log.length >= 1 && !JSON.stringify(p10run.results[0].diag).includes(PASSWORD), JSON.stringify(p10run?.results[0].diag ?? null).slice(0, 600));
+
+  // (4b) 停止位置・再生しない手順・要素が押せる状態の待機・指定した時間の待機（業務画面のタブで、対象日の入力から最後まで）
+  const memoStepR = rsteps.find((s) => s.kind === 'input' && s.target?.name === 'memo');
+  await idbPut('steps', [
+    { ...dateStepR, replay: { wait: { kind: 'element-enabled', value: '#save' } } },
+    { ...hoursStepR, replay: { timeoutMs: 1500, pauseBefore: true } },
+    { ...memoStepR, replay: { skip: true } },
+    { ...saveStepR, replay: { wait: { kind: 'delay', delayMs: 1200 } } },
+  ]);
+  await rec.goto(`${BASE}/index.html`);
+  await sleep(500);
+  const r4b = await send({ t: 'ui:replay-start', scenarioId: scId, tabId: recTabId, mode: 'range', fromStepId: dateStepR.id, variableValues: {} });
+  const b4 = await waitReplay((r) => r?.status === 'paused' && r.waitReason?.code === 'breakpoint', 30000);
+  runs = await replayRuns(scId);
+  const hoursPos = b4.plan.findIndex((a) => a.stepId === hoursStepR.id);
+  const resB = (id) => runs.at(-1).results.find((x) => x.stepId === id);
+  check('P23', '停止位置の手順の前で一時停止し、その手順はまだ実行していない', r4b?.ok && b4.waitReason.stepId === hoursStepR.id && b4.position === hoursPos && resB(hoursStepR.id)?.status === 'pending' && resB(dateStepR.id)?.status === 'ok', JSON.stringify({ wait: b4.waitReason, pos: b4.position, hoursPos }));
+  check('P24', '「再生しない」にした手順は計画に入らない', !b4.plan.some((a) => a.stepId === memoStepR.id) && !runs.at(-1).planStepIds.includes(memoStepR.id), JSON.stringify(b4.plan.map((a) => a.seq)));
+  await sleep(1500);
+  const b4b = (await send({ t: 'ui:replay-state' })).replay;
+  check('P25', '停止位置で止まっている間は進まない', b4b?.status === 'paused' && b4b.position === hoursPos, JSON.stringify({ s: b4b?.status, p: b4b?.position }));
+  await send({ t: 'ui:replay-resume' });
+  await waitReplay((r) => r === null, 60000);
+  runs = await replayRuns(scId);
+  const saveRes = resB(saveStepR.id);
+  const saveMs = saveRes?.endedAt && saveRes?.startedAt ? Date.parse(saveRes.endedAt) - Date.parse(saveRes.startedAt) : -1;
+  check('P26', '再開すると停止位置の手順から最後まで実行される。要素が押せる状態の待機を観測し、指定した時間の待機は時間を待って「画面の状態は確かめていない」と結果に残す',
+    runs.at(-1).status === 'completed' && resB(hoursStepR.id)?.status === 'ok' && resB(dateStepR.id)?.waitOutcome?.kind === 'element-enabled' && resB(dateStepR.id)?.waitOutcome?.status === 'observed'
+      && saveRes?.waitOutcome?.kind === 'delay' && saveRes.waitOutcome.status === 'observed' && /画面の状態は確かめていない/.test(saveRes.waitOutcome.detail ?? '') && saveMs >= 1200,
+    JSON.stringify({ st: runs.at(-1).status, date: resB(dateStepR.id)?.waitOutcome, save: saveRes?.waitOutcome, saveMs }));
+  // 後の検証に影響しないよう、設定を元に戻す
+  await idbPut('steps', [{ ...dateStepR }, { ...hoursStepR, replay: { timeoutMs: 1500 } }, { ...memoStepR }, { ...saveStepR, replay: { wait: { kind: 'text-present', value: '保存しました' } } }]);
 
   // (5) 遷移の連鎖（302 → フォームの自動送信 → トークンつきの画面）と、入れ子の iframe のダイアログ
   const flowSc = 'scn_e2eflow';
