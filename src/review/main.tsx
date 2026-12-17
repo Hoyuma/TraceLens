@@ -15,6 +15,8 @@ import { Details } from './Details';
 import { ScenarioInfo } from './ScenarioInfo';
 import { StepList, type ReviewMode } from './StepList';
 import { Help } from '../ui/Help';
+import { Checklist } from '../ui/Checklist';
+import { checklistCounts } from '../shared/checklist';
 import { GroupManager } from './GroupManager';
 import { StepReplayEditor } from './StepReplayEditor';
 import { ReplayPanel } from './ReplayPanel';
@@ -207,7 +209,9 @@ function App() {
                   <li>{t('rv.hand1', { m: steps.filter((s) => s.includeInExport).length, n: steps.length })}</li>
                   <li>{t('rv.hand2')}</li>
                   <li>{t('rv.hand3')} — <button className="link" data-testid="hand-info" onClick={() => setShowInfo(true)}>{scenario.purpose.trim() ? t('rv.handPurposeOk') : t('rv.handPurposeMissing')}</button> / {t('rv.handMemo', { k: steps.filter((s) => s.annotation.purpose.trim()).length })} <Help topic="scenario" /></li>
+                  <li data-testid="hand-checklist">{t('rv.hand4', { u: checklistCounts(scenario).unchecked })}</li>
                 </ol>
+                <Checklist scenarioId={scenario.id} open={false} onChanged={reload} />
                 <button className="primary" data-testid="btn-export" disabled={!project} onClick={() => setShowExport(true)}>{t('rv.export')}</button>
               </div>
             )}

@@ -97,7 +97,15 @@ export interface Scenario {
   variables?: ScenarioVariable[];
   /** (v2) 再生時の URL の置き換え。記録した URL は書き換えない。上から順に、最初に一致した規則を使う */
   urlRewrites?: UrlRewrite[];
+  /** (追加) 調査の確認リスト。人が付けた状態とメモ。未設定の項目は未確認 */
+  checklist?: Partial<Record<ChecklistId, ChecklistEntry>>;
 }
+
+/** 調査の確認リストの項目（業務に依らない一般的なもの。src/shared/checklist.ts） */
+export type ChecklistId = 'initial' | 'existing' | 'validation' | 'success' | 'failure' | 'undo' | 'dependent' | 'many';
+/** unchecked: 未確認 / recorded: 記録した / not-applicable: 該当しない / unverifiable: 確かめられない（テスト環境では試せないなど） */
+export type ChecklistStatus = 'unchecked' | 'recorded' | 'not-applicable' | 'unverifiable';
+export interface ChecklistEntry { status: ChecklistStatus; note?: string }
 
 /** 再生時の URL の置き換え (v2)。from（先頭部分）に一致する URL を、再生時だけ to に置き換える */
 export interface UrlRewrite { id: string; from: string; to: string; enabled: boolean }

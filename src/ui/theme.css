@@ -165,3 +165,9 @@ details.plain { border-top: none; margin-top: 10px; padding-top: 0; }
 .slist li.s.brk { box-shadow: inset 3px 0 0 var(--rec); }
 .flag.range { background: var(--sel); color: var(--accent); }
 .flag.brk { color: var(--rec); }
+
+/* 調査の確認リスト */
+.chk { list-style: none; margin: 0; padding: 0; }
+.chk li { padding: 4px 0; border-top: 1px solid var(--line); }
+.chk li:first-child { border-top: 0; }
+.chk li[data-status="unchecked"] .small:first-child::before { content: "・"; color: var(--warn-ink); }

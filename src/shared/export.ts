@@ -11,6 +11,7 @@ import { isTokenField, redactTokensInHtml } from './sensitive';
 import { zipSync, strToU8 } from 'fflate';
 import { KIND_LABEL, ORIGIN_LABEL, PHASE_LABEL, SCHEMA_VERSION, type Artifact, type Condition, type FormStateEntry, type ImageMask, type Project, type Rect, type ReplacementRule, type Scenario, type ScenarioVariable, type Step, type StepGroup } from './types';
 import { stepSummary, targetLabel, valueLabel, waitLabel } from './describe';
+import { CHECKLIST_ITEMS, CHECKLIST_STATUS_LABEL, checklistCounts, checklistEntry, checklistJson, checklistMd } from './checklist';
 import { defaultParser, screensMd, summarizeScreens, type ParseHtml, type ScreenSnapshot, type ScreenSummary } from './screenSummary';
 import { effectiveOrder, orderedSteps } from './steps';
 import { groupPath, groupPathNames } from './groups';
@@ -448,6 +449,7 @@ export async function buildExport(source: ExportInput): Promise<ExportResult> {
     replayUrlRewrites: (scenario.urlRewrites ?? []).map((r) => ({ from: r.from, to: r.to, enabled: r.enabled, note: '再生時だけ使う URL の置き換え。記録した URL（page・navigation・frame）は書き換えていない' })),
     groups: groups.map((g) => ({ id: g.id, name: g.name, parentId: g.parentId ?? null, order: g.order ?? null, path: groupPathNames(groups, g.id) })),
     variables: variables.map((v) => ({ id: v.id, name: v.name, description: v.description ?? '', secret: !!v.secret, defaultValue: v.secret ? null : v.defaultValue ?? null })),
+    checklist: checklistJson(scenario),
     latestReplayRun: runJson,
     steps: stepRecords,
   }, null, 2) });
@@ -585,6 +587,7 @@ function scenarioMd(c: MdCtx): string {
     '- 「観測した画面変化」は DOM/URL の変化を観測した事実であり、業務処理の完了判定ではない。',
     '- 操作時刻・画面変化の観測時刻・画像の取得時刻・人間の完了確認時刻・次の操作時刻は別々の値。操作間隔はシステム応答時間ではない。',
     '- 入力値は記録時のサンプル。固定値か変数かは「値の扱い」を参照（未指定は未確認）。', '');
+  L.push('## 調査の確認リスト', '', '記録だけでは抜けやすい画面の状態について、人が付けた状態。「未確認」は人が確かめていない項目で、記録がないことを意味しない（推測で補っていない）。', '', ...checklistMd(s), '');
   L.push('## 操作手順', '');
   // グループは入れ子の深さに応じた見出し（### から。Markdown の上限のため 5 段目以降はパスを並べる）
   let curPath: StepGroup[] = [];
@@ -673,6 +676,12 @@ function inputMappingMd(c: MdCtx): string {
   return L.join('\n');
 }
 
+/** 確認リストのうち、未確認・確かめられない項目（実装依頼に載せる） */
+function uncheckedChecklist(s: Scenario): string {
+  const rows = CHECKLIST_ITEMS.map((it) => ({ it, e: checklistEntry(s, it.id) })).filter((x) => x.e.status === 'unchecked' || x.e.status === 'unverifiable');
+  return rows.length ? rows.map((x) => `- ${x.it.label}: ${CHECKLIST_STATUS_LABEL[x.e.status]}${x.e.note?.trim() ? `（${x.e.note.replace(/\r?\n/g, ' ')}）` : ''}`).join('\n') : '- （該当なし）';
+}
+
 function implementationRequestMd(c: MdCtx): string {
   return `# 実装依頼（ひな型）
 
@@ -711,6 +720,9 @@ function implementationRequestMd(c: MdCtx): string {
 ## 未確認事項（シナリオ全体）
 
 ${or(c.scenario.openQuestions)}
+
+調査の確認リスト（\`scenario.md\`）で「未確認」「確かめられない」の画面の状態は、記録から推測して実装せず、依頼者に確認すること:
+${uncheckedChecklist(c.scenario)}
 
 ## 依頼者からの補足
 
@@ -787,6 +799,7 @@ function readmeMd(c: MdCtx): string {
     if (['failed', 'skipped'].includes(r.artifacts.dom.status)) parts.push(`DOM: ${r.artifacts.dom.reason}`);
     L.push(`- 手順 ${r.seq} (\`${r.id}\`): ${parts.join(' / ')}`);
   }
-  L.push('', '## 未確認事項', '', or(s.openQuestions), '');
+  const cc = checklistCounts(s);
+  L.push('', '## 未確認事項', '', or(s.openQuestions), '', `調査の確認リスト: 未確認 ${cc.unchecked} 件 / 確かめられない ${cc.unverifiable} 件 / 記録した ${cc.recorded} 件 / 該当しない ${cc['not-applicable']} 件（\`scenario.md\`）`, '');
   return L.join('\n');
 }
