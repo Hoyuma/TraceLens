@@ -274,6 +274,7 @@ try {
   const manual = db.steps.at(-1);
   check('F01', '「画面を保存」で手動保存ステップ（画面・DOM）が追加される', manual.kind === 'manual-capture' && manual.screenshot.status === 'captured' && manual.dom.status === 'captured' && db.artifacts.find((a) => a.id === manual.screenshot.artifactId)?.phase === 'manual', JSON.stringify([manual.kind, manual.screenshot, manual.dom.status]));
 
+  await panel.click('[data-testid="capture-more"] summary');
   await panel.click('[data-testid="btn-picker"]');
   await sleep(500);
   await page.keyboard.press('Escape');
@@ -281,6 +282,7 @@ try {
   const pickerOff = await panel.locator('[data-testid="btn-picker"]').textContent();
   const nBeforePick = (await dump(panel)).steps.length;
   check('F02', '要素選択モードは Esc でキャンセルでき、ステップは追加されない', pickerOff === '要素を選んで注記' && nBeforePick === db.steps.length, pickerOff);
+  await panel.click('[data-testid="capture-more"] summary');
   await panel.click('[data-testid="btn-picker"]');
   await sleep(500);
   await page.click('#clear-all'); // 通常クリックなら登録データが消えるボタン
@@ -369,6 +371,8 @@ try {
   const hoursId = db.steps.find((s) => s.target?.name === 'hours' && s.value?.text === '1.5').id;
   const memoId = db.steps.find((s) => s.target?.name === 'memo' && s.value?.text === MEMO).id;
   const saveId = save.id;
+  await review.screenshot({ path: resolve(out, 'review-view.png') });
+  await review.click('[data-testid="mode-export"]');
   await review.click(`[data-step-id="${hoursId}"]`);
   await review.fill('[data-testid="f-purpose"]', '工数を入力する');
   await review.click('[data-testid="vk-variable"]');
@@ -379,11 +383,13 @@ try {
   await review.click('[data-testid="vk-variable"]');
   await review.fill('[data-testid="f-variable"]', '作業メモ');
   await review.click(`[data-step-id="${saveId}"]`);
+  await review.click('[data-testid="ann-more"] summary', { position: { x: 20, y: 8 } });
   await review.click('[data-testid="add-success"]');
   await review.fill('[data-testid="cond-success"]', '保存完了メッセージが表示される');
   await review.click('[data-testid="add-proceed"]');
   await review.fill('[data-testid="cond-proceed"]', '保存中の表示が消える');
   await review.click('[data-testid="confirm-done"]');
+  await review.click('[data-testid="more-menu"] > summary');
   await review.click('[data-testid="btn-info"]');
   await review.fill('[data-testid="sc-open"]', '月締め後の修正可否は未確認');
   await sleep(700);
@@ -417,6 +423,7 @@ try {
   await review.waitForSelector('[data-testid="shot"] img');
   const kindBtns = await review.locator('[data-testid="shot-kind"]').count();
   check('K02', '押下時の画面がある手順は、押下時と操作後の画面を切り替えられる', !pressedSave || kindBtns === 1, JSON.stringify(pressedSave?.status ?? null));
+  await review.click('[data-testid="tech"] > summary');
   await review.click('[data-testid="d-selectors"] summary');
   await review.click('[data-testid="d-sel-preview"]');
   await review.waitForSelector('[data-testid="pv-frame"]');
@@ -432,11 +439,35 @@ try {
   check('K04', '画面プレビューで DOM の要素をクリックすると、セレクター候補を作る', picked === 1, '');
   await review.click('[data-testid="dom-preview"] [data-testid="modal-close"]');
 
+  // 3 つの画面と「？」の説明。説明が画面からはみ出さないこと
+  await review.click('[data-testid="btn-replay"]');
+  await review.waitForSelector('[data-testid="replay-panel"]');
+  await review.screenshot({ path: resolve(out, 'review-replay.png') });
+  const bodyWidth = () => review.locator('[data-testid="step-row"] .body').first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const modes = { listWidths: [], replayInclude: await review.locator('[data-testid="step-include"]').count(), replayEditor: await review.locator('[data-testid="replay-editor"]').count(), helpBad: [] };
+  for (const m of ['mode-view', 'btn-replay', 'mode-export']) {
+    await review.click(`[data-testid="${m}"]`);
+    modes.listWidths.push(await bodyWidth());
+    const btns = review.locator('.help-btn:visible');
+    for (let i = 0; i < await btns.count(); i++) {
+      await btns.nth(i).scrollIntoViewIfNeeded(); await sleep(60); // 説明はスクロールすると閉じる
+      await btns.nth(i).click();
+      const b = await review.locator('[data-testid="help-pop"]').boundingBox();
+      if (!b || b.x < 0 || b.y < 0 || b.x + b.width > 1500 || b.y + b.height > 900) modes.helpBad.push(`${m}:${i}`);
+      if (m === 'btn-replay' && i === 0) await review.screenshot({ path: resolve(out, 'review-help.png') });
+      await review.keyboard.press('Escape');
+    }
+  }
+  check('M01', '見る・再生する・AIに渡すを切り替えられ、その画面の操作だけが出る。「？」の説明は画面内に収まる', modes.replayInclude === 0 && modes.replayEditor === 1 && modes.helpBad.length === 0 && modes.listWidths.every((w) => w > 200) && (await review.locator('[data-testid="step-include"]').count()) === rows, JSON.stringify(modes));
+
   // --- 19. 塗りつぶし・除外・置換 → ZIP 出力 ---
   await review.click(`[data-step-id="${saveId}"]`);
   await review.waitForSelector('[data-testid="shot"] img');
   // 塗りつぶしは操作後の画面に付ける（既定の表示は押下時の画面）
   if (await review.locator('[data-testid="shot-kind-after"]').count()) { await review.click('[data-testid="shot-kind-after"]'); await sleep(200); }
+  // 同じ画像のまま画面を切り替えても、塗りつぶしができる（画像の読み込みは再び起きない）
+  await review.click('[data-testid="mode-view"]'); await sleep(200);
+  await review.click('[data-testid="mode-export"]'); await sleep(200);
   await review.click('[data-testid="btn-mask"]');
   const box = await review.locator('[data-testid="shot"]').boundingBox();
   await review.mouse.move(box.x + box.width * 0.10, box.y + box.height * 0.20);
@@ -457,11 +488,14 @@ try {
   await sleep(400);
   // グループ化
   await review.click(`[data-step-id="${hoursId}"]`);
+  await review.click('[data-testid="mode-view"]');
+  await review.click('[data-testid="step-tools"] > summary');
   await review.selectOption('[data-testid="group-select"]', '__new');
   await review.fill('[data-testid="group-inline-name"]', '工数行の入力');
   await review.click('[data-testid="group-inline-ok"]');
   await sleep(600);
 
+  await review.click('[data-testid="mode-export"]');
   await review.click('[data-testid="btn-export"]');
   await review.waitForSelector('[data-testid="preview-summary"]');
   await review.click('[data-testid="rule-add"]');

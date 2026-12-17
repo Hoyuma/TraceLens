@@ -313,3 +313,13 @@ export function exportImageTarget(path: string, steps: readonly Step[]): { stepI
   if (!st) return null;
   return { stepId: st.id, press, artifactId: press ? st.pressScreenshot?.artifactId : st.screenshot.artifactId };
 }
+
+/**
+ * 記録時点で、要素を 1 件に絞れる候補があったか。weak は位置・自動生成とみられる手がかりだけ、または 1 件に絞れない場合。
+ * 将来も見つかることを示すものではない（原則 10）。要素のない手順は null。
+ */
+export function findability(step: Pick<Step, 'target' | 'replay'>): { level: 'good' | 'weak'; selector?: string } | null {
+  if (!step.target) return null;
+  const best = step.target.selectors.find((c) => c.matchCount === 1 && c.stability !== 'suspect');
+  return best ? { level: 'good', selector: best.selector } : { level: 'weak', selector: step.target.selectors[0]?.selector };
+}

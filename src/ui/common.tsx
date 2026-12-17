@@ -3,6 +3,7 @@ import { EVT_CHANGED, REPLAY_STATE_KEY, STATE_KEY, type ActiveReplay, type Activ
 import { patchStep } from '../shared/db';
 import { newId, type Annotation, type Condition, type Step } from '../shared/types';
 import { fmtTime } from '../shared/describe';
+import { Help } from './Help';
 import { LANGS, setLang, t, useI18n, type Lang } from './i18n';
 
 export function sendUi(msg: UiMsg): Promise<UiReply> {
@@ -137,24 +138,30 @@ function CondList({ type, label, hint, a, update }: { type: Condition['type']; l
   );
 }
 
-/** 意図・条件の編集。記録中でも終了後でも使う。変更は自動保存。 */
-export function AnnotationEditor({ step, compact, onSaved }: { step: Step; compact?: boolean; onSaved?: () => void }) {
+/**
+ * 意図・条件の編集。記録中でも終了後でも使う。変更は自動保存。
+ * layout: memo=ひとことメモ（目的）だけ / panel=メモ＋折りたたんだ主な項目 / full=すべて（条件・分岐は折りたたむ）
+ * 注記は変えた項目だけを保存する。
+ */
+export function AnnotationEditor({ step, layout = 'full', onSaved }: { step: Step; layout?: 'memo' | 'panel' | 'full'; onSaved?: () => void }) {
+  const compact = layout === 'panel';
   const [a, setA] = useState<Annotation>(step.annotation);
   const [confirmedAt, setConfirmedAt] = useState(step.humanConfirmedAt);
-  const pending = useRef<{ id: string; a: Annotation } | null>(null);
+  const pending = useRef<{ id: string; a: Partial<Annotation> } | null>(null);
   const timer = useRef<number>();
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const p = pending.current;
     if (!p) return;
     pending.current = null;
-    void patchStep(p.id, (s) => { s.annotation = p.a; }).then(() => onSaved?.());
+    void patchStep(p.id, (s) => { s.annotation = { ...s.annotation, ...p.a }; }).then(() => onSaved?.());
   }, [onSaved]);
   useEffect(() => { setA(step.annotation); setConfirmedAt(step.humanConfirmedAt); return flush; /* eslint-disable-next-line */ }, [step.id]);
   const update = (p: Partial<Annotation>) => {
     const next = { ...a, ...p };
     setA(next);
-    pending.current = { id: step.id, a: next };
+    // 変えた項目だけを保存する（別の画面で書いた項目を、古い値で上書きしないため）
+    pending.current = { id: step.id, a: { ...(pending.current?.id === step.id ? pending.current.a : {}), ...p } };
     clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, 300);
   };
@@ -165,12 +172,11 @@ export function AnnotationEditor({ step, compact, onSaved }: { step: Step; compa
   };
   const hasValue = !!step.value || a.valueKind !== 'unspecified';
   const liveObs = step.observations.filter((o) => o.type === 'live-region') as Extract<Step['observations'][number], { type: 'live-region' }>[];
-  return (
-    <div data-testid="annotation-editor">
-      <label className="f"><span>{t('ann.purpose')}</span><input data-testid="f-purpose" value={a.purpose} placeholder={t('ann.purposeEx')} onChange={(e) => update({ purpose: e.target.value })} /></label>
-      {hasValue || !compact ? (
+  const memo = <label className="f memo-field"><span>{t('rv.memo')} <Help topic="memo" /></span><input data-testid="f-purpose" value={a.purpose} placeholder={t('rv.memoPh')} onChange={(e) => update({ purpose: e.target.value })} /></label>;
+  if (layout === 'memo') return <div data-testid="annotation-editor">{memo}</div>;
+  const valueEditor = hasValue ? (
         <div className="f" style={{ marginTop: 8 }}>
-          <span className="small muted">{t('ann.valueHandling')}{step.value && !step.value.redacted && step.value.text !== undefined ? t('ann.valueExample', { v: step.value.text }) : ''}</span>
+          <span className="small muted">{t('ann.valueHandling')} <Help topic="value" />{step.value && !step.value.redacted && step.value.text !== undefined ? t('ann.valueExample', { v: step.value.text }) : ''}</span>
           <div className="row" style={{ marginTop: 2 }}>
             {([['unspecified', 'ann.vkUnspecified'], ['fixed', 'ann.vkFixed'], ['variable', 'ann.vkVariable']] as const).map(([v, l]) => (
               <label key={v} className="row" style={{ gap: 3 }}><input type="radio" name={`vk-${step.id}`} data-testid={`vk-${v}`} checked={a.valueKind === v} onChange={() => update({ valueKind: v })} />{t(l)}</label>
@@ -182,7 +188,15 @@ export function AnnotationEditor({ step, compact, onSaved }: { step: Step; compa
             {!compact && <label className="f"><span>{t('ann.transform')}</span><input data-testid="f-transform" value={a.transformRule} placeholder={t('ann.transformEx')} onChange={(e) => update({ transformRule: e.target.value })} /></label>}
           </>)}
         </div>
-      ) : null}
+      ) : null;
+  const hasMore = a.conditions.length > 0 || !!a.branching || !!a.note || !!a.openQuestions || !!confirmedAt;
+  return (
+    <div data-testid="annotation-editor">
+      {memo}
+      {!compact && valueEditor}
+      <details key={step.id} data-testid="ann-more" open={(!compact && hasMore) || undefined} style={{ marginTop: 10 }}>
+      <summary>{t(compact ? 'ann.morePanel' : 'ann.more')} <Help topic="more" /></summary>
+      {compact && valueEditor}
       {!compact && <CondList type="proceed" label={t('ann.proceed')} hint={t('ann.proceedEx')} a={a} update={update} />}
       <CondList type="success" label={t('ann.success')} hint={t('ann.successEx')} a={a} update={update} />
       {!compact && liveObs.length > 0 && (
@@ -195,11 +209,12 @@ export function AnnotationEditor({ step, compact, onSaved }: { step: Step; compa
       )}
       <div className="row" style={{ marginTop: 8 }}>
         <span className="small muted grow">{t('ann.humanConfirm')} {confirmedAt ? fmtTime(confirmedAt) : t('common.unverified')}</span>
-        {confirmedAt ? <button className="link small" onClick={() => confirm(false)}>{t('common.undo')}</button> : <button data-testid="confirm-done" onClick={() => confirm(true)}>{t('ann.confirmNow')}</button>}
+        {confirmedAt ? <button className="link small" onClick={() => confirm(false)}>{t('common.undo')}</button> : <><button data-testid="confirm-done" onClick={() => confirm(true)}>{t('ann.confirmNow')}</button><Help topic="confirm" /></>}
       </div>
       {!compact && <label className="f"><span>{t('ann.branching')}</span><textarea data-testid="f-branching" value={a.branching} placeholder={t('ann.branchingEx')} onChange={(e) => update({ branching: e.target.value })} /></label>}
       <label className="f"><span>{t('ann.note')}</span><textarea data-testid="f-note" value={a.note} placeholder={t('ann.noteEx')} onChange={(e) => update({ note: e.target.value })} /></label>
       {!compact && <label className="f"><span>{t('ann.open')}</span><textarea data-testid="f-open" value={a.openQuestions} onChange={(e) => update({ openQuestions: e.target.value })} /></label>}
+      </details>
     </div>
   );
 }

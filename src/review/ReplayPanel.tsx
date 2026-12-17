@@ -9,6 +9,7 @@ import { sendReplay } from '../ui/common';
 import { REPLAY_TARGET_LABEL, replayTargetLabel, planOriginPatterns, replayOptionsFor, resultCounts, type ReplayTarget } from './logic';
 import { fmtDateTime } from './ResultViews';
 import { UrlRewriteEditor } from './UrlRewriteEditor';
+import { Help } from '../ui/Help';
 
 interface Props {
   scenario: Scenario;
@@ -140,8 +141,9 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
       <div className="row"><div className="sec-title grow" style={{ marginBottom: 0 }}>{t('rp.title')}</div>
         {replay && <span className={`badge ${replay.status === 'running' ? 'rec' : 'pause'}`} data-testid="replay-status">{replay.status === 'running' ? t('run.running') : replay.status === 'stopping' ? t('rp.stopping') : t('run.paused')}</span>}</div>
 
-      <div className="note info" data-testid="replay-limits">
-        <b>{t('rp.limitsTitle')}</b>
+      <div className="small muted" style={{ marginTop: 4 }}>{t('rp.okMeaning')}</div>
+      <details className="plain" data-testid="replay-limits">
+        <summary>{t('rp.limitsTitle')}</summary>
         <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
           <li>{t('rp.l1').split('{code}')[0]}<code>isTrusted=false</code>{t('rp.l1').split('{code}')[1]}</li>
           <li>{t('rp.l2')}</li>
@@ -149,7 +151,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
           <li>{t('rp.l4')}</li>
           <li>{t('rp.l5')}</li>
         </ul>
-      </div>
+      </details>
 
       {otherReplay && <div className="note warn" data-testid="replay-other">{t('rp.otherReplay')}</div>}
 
@@ -208,7 +210,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
             <label className="row small" style={{ gap: 4 }}>{t('rp.target')}
               <select data-testid="replay-target" style={{ width: 'auto' }} value={target} onChange={(e) => setTarget(e.target.value as ReplayTarget)}>
                 {(Object.keys(REPLAY_TARGET_LABEL) as ReplayTarget[]).map((k) => <option key={k} value={k}>{replayTargetLabel(k)}</option>)}
-              </select></label>
+              </select></label><Help topic="target" />
             {target === 'range' && (<>
               <select data-testid="replay-from" style={{ width: 'auto', maxWidth: 160 }} value={fromId || ordered[0]?.id || ''} onChange={(e) => setFromId(e.target.value)} aria-label={t('rp.fromAria')}>
                 {ordered.map((s) => <option key={s.id} value={s.id}>{s.seq}. {stepSummary(s, lang).slice(0, 24)}</option>)}</select>
@@ -234,9 +236,8 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
                 {tabCands.map((c) => <option key={c.id} value={String(c.id)} title={c.url}>{t('rp.tabExisting', { title: c.title.slice(0, 40) })}</option>)}
                 {tabChoice !== 'new' && !tabCands.some((c) => c.id === tabChoice) && <option value={String(tabChoice)}>{t('rp.tabGone')}</option>}
               </select></label>
-            <button className="link small" data-testid="replay-tab-refresh" onClick={refreshTabs}>{t('rp.tabRefresh')}</button>
+            <Help topic="tab" /><button className="link small" data-testid="replay-tab-refresh" onClick={refreshTabs}>{t('rp.tabRefresh')}</button>
           </div>
-          <div className="small muted" data-testid="replay-tab-note">{t('rp.tabNote')}</div>
 
           {pf.manualSteps.length > 0 && <div className="note info" data-testid="replay-manual-list">{t('rp.manualList', { list: pf.manualSteps.map((m) => t('rv.step', { seq: m.seq })).join(t('var.sep')) })}<div className="small">{[...new Set(pf.manualSteps.map((m) => m.reason))].join(' / ')}</div></div>}
           {pf.sensitiveTemplates.length > 0 && <div className="note err" data-testid="replay-sensitive-block">{t('rp.sensitiveBlock', { list: pf.sensitiveTemplates.map((m) => t('rv.step', { seq: m.seq })).join(t('var.sep')) })}</div>}
@@ -244,7 +245,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
 
           {names.length > 0 && (
             <div style={{ marginTop: 8 }}>
-              <div className="sec-title">{t('rp.varsTitle')}</div>
+              <div className="sec-title">{t('rp.varsTitle')} <Help topic="vars" /></div>
               {names.map((n) => {
                 const v = vars.find((x) => x.name === n);
                 const secret = !!v?.secret;
@@ -260,6 +261,9 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
             </div>
           )}
 
+          <details className="plain" data-testid="replay-advanced">
+          <summary>{t('rp.advanced', { n: origins.length })} <Help topic="rewrite" /></summary>
+          <div className="small muted" data-testid="replay-tab-note">{t('rp.tabNote')}</div>
           <UrlRewriteEditor scenario={scenario} steps={steps} onSaved={onChanged} />
 
           {origins.length > 0 && (
@@ -269,6 +273,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
               <div className="small muted">{t('rp.originsNote')}</div>
             </div>
           )}
+          </details>
 
           {startBlock && <div className="note err" data-testid="replay-blocked">{startBlock}</div>}
           {msg && <div className="note err" data-testid="replay-error">{msg}</div>}
@@ -280,8 +285,8 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
       )}
       {replay && msg && <div className="note err" data-testid="replay-error">{msg}</div>}
 
-      <div style={{ marginTop: 10 }}>
-        <div className="sec-title">{t('rp.history', { n: runs.length })}</div>
+      <details className="plain" data-testid="replay-history">
+        <summary>{t('rp.history', { n: runs.length })}</summary>
         {runs.length === 0 && <div className="small muted" data-testid="replay-no-runs">{t('rp.noRuns')}</div>}
         <ul className="runs" data-testid="replay-runs">
           {[...runs].reverse().map((r) => {
@@ -296,7 +301,7 @@ export function ReplayPanel({ scenario, steps, selId, session, replay, runs, vie
           })}
         </ul>
         {viewRun && <div className="small muted">{t('rp.viewing', { time: fmtDateTime(viewRun.startedAt) })}</div>}
-      </div>
+      </details>
     </div>
   );
 }
