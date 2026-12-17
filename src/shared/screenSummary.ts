@@ -6,6 +6,7 @@
 // - chrome API に依存しない。HTML の解析は呼び出し側が渡す（ブラウザでは DOMParser）。
 
 export type ParseHtml = (html: string) => Document;
+type Scope = Document | DocumentFragment;
 
 /** まとめの入力: 出力した 1 つの DOM */
 export interface ScreenSnapshot {
@@ -103,7 +104,7 @@ function columnHeader(el: Element): string {
 }
 
 /** ラベルの候補（簡易推定） */
-function labelCandidates(el: Element, doc: Document): string[] {
+function labelCandidates(el: Element, doc: Scope): string[] {
   const out: string[] = [];
   const id = el.getAttribute('id');
   if (id) for (const l of doc.querySelectorAll('label[for]')) if (l.getAttribute('for') === id) pushUniq(out, textOf(l));
@@ -125,13 +126,32 @@ interface Acc { s: ScreenSummary; controlKey: Map<string, ScreenControl>; button
 
 const addSeq = (arr: number[], seq: number) => { if (!arr.includes(seq)) arr.push(seq); };
 
+/**
+ * 調べる範囲: 文書と、直列化した open Shadow DOM（<template shadowrootmode="open"> の中身。入れ子を含む）。
+ * DOMParser は template の中身を文書の検索の対象にしないため、別の範囲として調べる。ラベルの対応（for / aria-labelledby）は範囲の中で引く。
+ */
+export function scopesOf(doc: Document): Scope[] {
+  const out: Scope[] = [doc];
+  for (let i = 0; i < out.length; i++) {
+    for (const t of out[i].querySelectorAll('template')) {
+      const mode = (t.getAttribute('shadowrootmode') ?? t.getAttribute('shadowroot') ?? '').toLowerCase();
+      if (mode === 'open') out.push((t as HTMLTemplateElement).content);
+    }
+  }
+  return out;
+}
+
 function collect(acc: Acc, snap: ScreenSnapshot, doc: Document) {
+  const countInDoc = new Map<string, number>();
+  const radioSeen = new Set<string>();
+  for (const scope of scopesOf(doc)) collectScope(acc, snap, scope, countInDoc, radioSeen);
+}
+
+function collectScope(acc: Acc, snap: ScreenSnapshot, doc: Scope, countInDoc: Map<string, number>, radioSeen: Set<string>) {
   const s = acc.s;
   for (const h of doc.querySelectorAll('h1, h2, h3')) if (s.headings.length < SCREEN_LIMITS.headings) pushUniq(s.headings, textOf(h));
 
-  // 入力欄。同じ DOM 内の同じ欄（明細行など）の数を数える
-  const countInDoc = new Map<string, number>();
-  const radioSeen = new Set<string>();
+  // 入力欄。同じ DOM 内の同じ欄（明細行など）の数を数える（Shadow DOM の範囲を含めて 1 つの DOM として数える）
   for (const el of doc.querySelectorAll('input, select, textarea')) {
     if ([...el.attributes].some((a) => a.name === 'type' && SKIP_INPUT_TYPES.has(a.value.toLowerCase()))) continue;
     const tag = el.tagName.toLowerCase();
@@ -201,10 +221,12 @@ function collect(acc: Acc, snap: ScreenSnapshot, doc: Document) {
 
 function addOptions(c: ScreenControl, opts: ScreenOption[]) {
   c.options ??= [];
-  for (const o of opts) {
+  for (const raw of opts) {
+    // 保存する形（空白の整理・長さの打ち切り後）で重複を判定する（生の値で比べると、整理で変わる値が観測のたびに足される）
+    const o = { value: clean(raw.value), label: clean(raw.label) };
     if (c.options.some((x) => x.value === o.value && x.label === o.label)) continue;
     if (c.options.length >= SCREEN_LIMITS.options) { c.optionsTruncated = true; return; }
-    c.options.push({ value: clean(o.value), label: clean(o.label) });
+    c.options.push(o);
   }
 }
 
@@ -223,7 +245,7 @@ function addButton(acc: Acc, b: Omit<ScreenButton, 'seenInSteps'>, seq: number) 
 
 /** DOM の属性のうち TraceLens が付けたものは画面の構造ではないため、解析の前に外す（位置・参照の印） */
 function stripOwnAttrs(doc: Document) {
-  for (const el of doc.querySelectorAll('*')) for (const a of [...el.attributes]) if (a.name.startsWith(OWN_ATTR_PREFIX)) el.removeAttribute(a.name);
+  for (const sc of scopesOf(doc)) for (const el of sc.querySelectorAll('*')) for (const a of [...el.attributes]) if (a.name.startsWith(OWN_ATTR_PREFIX)) el.removeAttribute(a.name);
 }
 
 /** 画面ごとにまとめる。並びは最初に観測した手順の順 */

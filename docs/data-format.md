@@ -247,7 +247,8 @@ Markdown: `scenario.md` はグループの深さに応じた見出し（`###` �
 - `controls[]`: `kind`（`input` / `select` / `textarea` / `radio-group` / `checkbox`）`type` `name` `id` `labelCandidates`（label[for]・囲む label・aria-label・aria-labelledby・表の列見出し・placeholder・title の順の候補）`required` `observedDisabled`（観測したいずれかの時点で無効だった）`readOnly` `maxLength` `options`（select と radio-group。記録中に観測した選択肢の和。300 件で打ち切り、`optionsTruncated`）`maxCount`（1 つの DOM に同じ欄が並んだ最大数。明細行など）`seenInSteps`。`type="hidden"` は含めません。ラジオは `name` ごとに 1 つにまとめます。
 - `buttons[]`: `button`、`[role=button]`、`input[type=submit|button|reset|image]` の文字（`text`）・`id`・`name`・`type`。
 - `tables[]`: 見出しの行（`thead` の行、なければ `th` を含む最初の行）の列名 `columns`、`caption`、観測した本体の行の最大数 `maxBodyRows`。
-- **入力欄の値は含めません。** 選択肢とボタンの文字は DOM にあるものです。
+- 直列化した open Shadow DOM（`<template shadowrootmode="open">` の中身。入れ子を含む）も調べます。label[for] と aria-labelledby の対応は、同じ Shadow DOM の中で引きます。
+- **入力欄の値は含めません。** 選択肢とボタンの文字は DOM にあるものです。選択肢の重複は、空白を整理し長さを打ち切った後の形で判定します。
 - ラベルは簡易推定の候補です（Accessible Name の計算ではない）。選択肢・行数・無効の状態は記録中に観測したもので、すべてとは限りません。
 - `status`: `created` / `unavailable`（HTML を解析できない環境など。`reason` に理由。空の一覧を成功として出さない）。
 
