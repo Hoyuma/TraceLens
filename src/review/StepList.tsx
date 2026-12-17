@@ -8,8 +8,13 @@ import { hasAnnotation, type Scenario, type Step } from '../shared/types';
 import { applyGroupOp, applyOrder, setStepsGroup } from './actions';
 import { buildStepTree, displayPositions, isReordered, moveStepChanges, planStepDrop, type GroupNode, type StepNode, type TreeNode } from './logic';
 import { ResultBadge } from './ResultViews';
+import { Help } from '../ui/Help';
+
+export type ReviewMode = 'view' | 'replay' | 'export';
 
 interface Props {
+  /** 表示中の画面。その画面で使う印・操作だけを出す */
+  mode: ReviewMode;
   scenario: Scenario;
   steps: Step[];
   selId: string | null;
@@ -23,7 +28,7 @@ interface Props {
 type Drag = { kind: 'step' | 'group'; id: string } | null;
 type Over = { key: string; where: 'before' | 'after' | 'into' } | null;
 
-export function StepList({ scenario, steps, selId, onSelect, onChanged, results, currentStepId }: Props) {
+export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, results, currentStepId }: Props) {
   const { lang } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<Drag>(null);
@@ -81,7 +86,7 @@ export function StepList({ scenario, steps, selId, onSelect, onChanged, results,
         onDragOver={(e) => { if (drag?.kind === 'step' && drag.id !== s.id) { e.preventDefault(); const w = whereOf(e); if (over?.key !== s.id || over.where !== w) setOver({ key: s.id, where: w }); } }}
         onDrop={(e) => { e.preventDefault(); void dropOnStep(s, whereOf(e)); }}
         onClick={() => onSelect(s.id)}>
-        <input type="checkbox" title={t('sl.includeTitle')} data-testid="step-include" checked={s.includeInExport} onClick={(e) => e.stopPropagation()} onChange={(e) => { const on = e.target.checked; void setInclude(s, on); }} />
+        {mode === 'export' && <input type="checkbox" title={t('sl.includeTitle')} data-testid="step-include" checked={s.includeInExport} onClick={(e) => e.stopPropagation()} onChange={(e) => { const on = e.target.checked; void setInclude(s, on); }} />}
         <span className="n" title={t('sl.seqTitle', { seq: s.seq })}>{s.seq}{dispPos !== undefined && dispPos !== s.seq && <small className="pos" title={t('sl.posTitle', { pos: dispPos })} data-testid="step-pos">→{dispPos}</small>}</span>
         <div className="body">
           <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}><span className="kind">{kindLabel(s.kind, lang)}</span>
@@ -90,15 +95,17 @@ export function StepList({ scenario, steps, selId, onSelect, onChanged, results,
             {captureLevel(s) === 'fail' && <span className="flag fail" title={probs.join('\n')} data-testid="flag-fail">{t('sl.failFlag')}</span>}
             {captureLevel(s) === 'skip' && <span className="flag muted" title={probs.join('\n')} data-testid="flag-skip">{t('sl.noShot')}</span>}
             {!s.includeInExport && <span className="flag muted">{t('sl.excluded')}</span>}
-            {s.replay?.skip && <span className="flag muted" data-testid="flag-replay-skip" title={t('sl.skipTitle')}>{t('sl.skip')}</span>}
-            <ResultBadge result={results.get(s.id)} />
+            {mode === 'replay' && s.replay?.skip && <span className="flag muted" data-testid="flag-replay-skip" title={t('sl.skipTitle')}>{t('sl.skip')}</span>}
+            {mode === 'replay' && <ResultBadge result={results.get(s.id)} />}
             <span style={{ flex: 1 }} />
             <span className="mv">
               <button className="mini" data-testid="step-up" title={t('sl.upTitle')} aria-label={t('sl.up')} disabled={!up} onClick={(e) => { e.stopPropagation(); void move(s, 'up'); }}>↑</button>
               <button className="mini" data-testid="step-down" title={t('sl.downTitle')} aria-label={t('sl.down')} disabled={!down} onClick={(e) => { e.stopPropagation(); void move(s, 'down'); }}>↓</button>
             </span>
           </div>
-          <div className="sum">{stepSummary(s)}</div>
+          {s.annotation.purpose.trim()
+            ? <><div className="sum memo" data-testid="step-memo">{s.annotation.purpose}</div><div className="small muted ellipsis" title={stepSummary(s, lang)}>{stepSummary(s, lang)}</div></>
+            : <div className="sum">{stepSummary(s, lang)}</div>}
         </div>
       </li>
     );
@@ -127,13 +134,13 @@ export function StepList({ scenario, steps, selId, onSelect, onChanged, results,
 
   return (
     <div data-testid="step-list-wrap">
-      <div className="sec-title">{t('sl.title', { n: steps.length, m: steps.filter((s) => s.includeInExport).length })}</div>
+      <div className="sec-title">{mode === 'export' ? <>{t('sl.title', { n: steps.length, m: steps.filter((s) => s.includeInExport).length })} <Help topic="include" /></> : t('sl.titleOnly', { n: steps.length })}</div>
       {reordered && <div className="small muted" data-testid="reorder-note">{t('sl.reorderNote')}</div>}
       {err && <div className="note err" data-testid="group-error">{trKnown(err)}</div>}
       {drag && <div className={`dropzone ${over?.key === '__root' ? 'on' : ''}`} data-testid="drop-root"
         onDragOver={(e) => { if (canDropGroup(null)) { e.preventDefault(); if (over?.key !== '__root') setOver({ key: '__root', where: 'into' }); } }}
         onDrop={(e) => { e.preventDefault(); void dropOnGroup(null); }}>{drag.kind === 'step' ? t('sl.dropStep') : t('sl.dropGroup')}</div>}
-      <ul className="slist" data-testid="step-list">{renderNodes(tree)}</ul>
+      <ul className={`slist ${mode === 'export' ? '' : 'nocheck'}`} data-testid="step-list">{renderNodes(tree)}</ul>
       {steps.length === 0 && <div className="small muted">{t('sl.empty')}</div>}
       {steps.length > 0 && <div className="small muted" style={{ marginTop: 6 }}>{t('sl.hint')}</div>}
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../ui/theme.css';
 import { AnnotationEditor, Brand, ConfirmDialog, LangSelect, useChanged, useReplay, useSession } from '../ui/common';
@@ -7,13 +7,14 @@ import { createGroup, flattenGroupTree } from '../shared/groups';
 import { orderedSteps } from '../shared/steps';
 import type { ReplayRun } from '../shared/replay';
 import { newId, type Artifact, type Project, type Scenario, type Step } from '../shared/types';
-import { fmtTime, stepSummary, captureProblems, kindLabel } from '../shared/describe';
+import { fmtTime, stepSummary, captureProblems, kindLabel, valueLabel } from '../shared/describe';
 import { originLabel, statusLabel, t, useI18n } from '../ui/i18n';
 import { ExportDialog } from './ExportDialog';
 import { ShotView } from './ShotView';
 import { Details } from './Details';
 import { ScenarioInfo } from './ScenarioInfo';
-import { StepList } from './StepList';
+import { StepList, type ReviewMode } from './StepList';
+import { Help } from '../ui/Help';
 import { GroupManager } from './GroupManager';
 import { StepReplayEditor } from './StepReplayEditor';
 import { ReplayPanel } from './ReplayPanel';
@@ -23,7 +24,7 @@ import { VariablesDialog } from './VariablesDialog';
 import { ImportDialog } from './ImportDialog';
 import { ManageDialog } from './ManageDialog';
 import { applyGroupOp, setStepsGroup } from './actions';
-import { editLockReason } from './logic';
+import { editLockReason, findability } from './logic';
 import { OP_KINDS } from './labels';
 
 const hashParams = new URLSearchParams(location.hash.slice(1));
@@ -42,10 +43,10 @@ function App() {
   const [runs, setRuns] = useState<ReplayRun[]>([]);
   const [viewRunId, setViewRunId] = useState<string | null>(null);
   const [selId, setSelId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'intent' | 'replay'>('intent');
+  const [mode, setMode] = useState<ReviewMode>('view');
+  const menu = useRef<HTMLDetailsElement>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [showExport, setShowExport] = useState(false);
-  const [showReplay, setShowReplay] = useState(false);
   const [dialog, setDialog] = useState<null | 'add' | 'vars' | 'import' | 'manage'>(hashParams.get('manage') === '1' ? 'manage' : null);
   const [delStep, setDelStep] = useState<Step | null>(null);
   const [range, setRange] = useState({ from: '', to: '' });
@@ -99,8 +100,17 @@ function App() {
 
   const lock = scenario ? editLockReason(scenario, session?.scenarioId) : null;
   const replayingThis = !!replay && replay.scenarioId === scenarioId;
+  // 再生が始まった・止まって待っているときは、操作できる画面へ切り替える
+  useEffect(() => { if (replayingThis) setMode('replay'); }, [replayingThis]);
+  // 「その他」は、外を押すか項目を選ぶと閉じる
+  useEffect(() => {
+    const h = (e: MouseEvent) => { if (menu.current?.open && !menu.current.contains(e.target as Node)) menu.current.open = false; };
+    window.addEventListener('mousedown', h);
+    return () => window.removeEventListener('mousedown', h);
+  }, []);
+  const fromMenu = (f: () => void) => () => { if (menu.current) menu.current.open = false; f(); };
   const reload = () => void load();
-  const goEdit = (stepId: string) => { setSelId(stepId); setTab('replay'); };
+  const goEdit = (stepId: string) => { setSelId(stepId); setMode('replay'); };
   const goScenario = (id: string) => { if (id !== scenarioId) { setSelId(null); setScenarioId(id); } else void load(); };
 
   const toggleInclude = async (s: Step) => { await patchStep(s.id, (x) => { x.includeInExport = !x.includeInExport; }); reload(); };
@@ -130,6 +140,7 @@ function App() {
     setNewGroup(null); setRange({ from: '', to: '' }); reload();
   };
 
+  const find = sel ? findability(sel) : null;
   const flatGroups = scenario ? flattenGroupTree(scenario.groups) : [];
   const delBlocked = lock ?? (replayingThis ? t('rv.delBlockedReplay') : null);
 
@@ -137,24 +148,33 @@ function App() {
     <div className="rv">
       <div className="rv-top">
         <Brand />
-        <span style={{ flex: 1 }} />
-        <LangSelect />
         <select data-testid="rv-scenario" value={scenarioId} onChange={(e) => { setSelId(null); setScenarioId(e.target.value); }} aria-label={t('rv.scenarioAria')}>
           {scenarios.length === 0 && <option value="">{t('rv.noRecords')}</option>}
           {scenarios.map((s) => <option key={s.id} value={s.id}>{projects.find((p) => p.id === s.projectId)?.name ?? '?'} / {s.name}</option>)}
         </select>
-        <button data-testid="btn-info" className={showInfo ? 'on' : ''} onClick={() => setShowInfo(!showInfo)}>{t('rv.info')}</button>
-        <button data-testid="btn-vars" disabled={!scenario} onClick={() => setDialog('vars')}>{t('rv.vars')}</button>
-        <button data-testid="btn-replay" className={showReplay || replayingThis ? 'on' : ''} disabled={!scenario} onClick={() => setShowReplay(!showReplay)}>{replayingThis ? t('rv.replayRunning') : t('rv.replay')}</button>
-        <button data-testid="btn-import" disabled={!scenario} onClick={() => setDialog('import')}>{t('rv.import')}</button>
-        <button data-testid="btn-manage" onClick={() => setDialog('manage')}>{t('rv.manage')}</button>
-        <button className="primary" data-testid="btn-export" disabled={!scenario || !project} onClick={() => setShowExport(true)}>{t('rv.export')}</button>
+        <span style={{ flex: 1 }} />
+        <div className="modes" role="group" aria-label={t('mode.label')}>
+          <button data-testid="mode-view" aria-pressed={mode === 'view'} className={mode === 'view' ? 'on' : ''} disabled={!scenario} onClick={() => setMode('view')}>{t('mode.view')}</button>
+          <button data-testid="btn-replay" aria-pressed={mode === 'replay'} className={mode === 'replay' ? 'on' : ''} disabled={!scenario} onClick={() => setMode('replay')}>{replayingThis ? t('mode.replayRunning') : t('mode.replay')}</button>
+          <button data-testid="mode-export" aria-pressed={mode === 'export'} className={mode === 'export' ? 'on' : ''} disabled={!scenario} onClick={() => setMode('export')}>{t('mode.export')}</button>
+        </div>
+        <span style={{ flex: 1 }} />
+        <details className="menu" ref={menu} data-testid="more-menu">
+          <summary>{t('rv.more')} ▾</summary>
+          <div>
+            <button data-testid="btn-info" className={showInfo ? 'on' : ''} disabled={!scenario} onClick={fromMenu(() => setShowInfo(!showInfo))}>{t('rv.info')}</button>
+            <button data-testid="btn-vars" disabled={!scenario} onClick={fromMenu(() => setDialog('vars'))}>{t('rv.vars')}</button>
+            <button data-testid="btn-import" disabled={!scenario} onClick={fromMenu(() => setDialog('import'))}>{t('rv.import')}</button>
+            <button data-testid="btn-manage" onClick={fromMenu(() => setDialog('manage'))}>{t('rv.manage')}</button>
+            <LangSelect />
+          </div>
+        </details>
       </div>
       {!scenario ? <div className="empty">{t('rv.empty')}</div> : (
         <div className="rv-body">
           <div className="col side">
             {session?.scenarioId === scenario.id && <div className="note warn" data-testid="recording-note">{t('rv.recordingNote')}</div>}
-            <StepList scenario={scenario} steps={steps} selId={sel?.id ?? null} onSelect={setSelId} onChanged={reload} results={results} currentStepId={currentStepId} />
+            <StepList mode={mode} scenario={scenario} steps={steps} selId={sel?.id ?? null} onSelect={setSelId} onChanged={reload} results={results} currentStepId={currentStepId} />
             <div className="row" style={{ marginTop: 8 }}>
               <button data-testid="btn-add-step" disabled={!!lock} title={lock ?? ''} onClick={() => setDialog('add')}>{t('rv.addStep')}</button>
             </div>
@@ -163,16 +183,27 @@ function App() {
           </div>
           <div className="col mid">
             {showInfo && <ScenarioInfo scenario={scenario} onSaved={reload} />}
-            {(showReplay || replayingThis) && <ReplayPanel scenario={scenario} steps={steps} selId={sel?.id ?? null} session={session} replay={replay} runs={runs} viewRunId={viewRun?.id ?? null} onViewRun={setViewRunId} onGoEdit={goEdit} onSelectStep={setSelId} onChanged={reload} />}
+            {mode === 'export' && (
+              <div className="card hand" style={{ marginBottom: 10 }} data-testid="hand-over">
+                <div className="sec-title">{t('rv.handTitle')}</div>
+                <ol>
+                  <li>{t('rv.hand1', { m: steps.filter((s) => s.includeInExport).length, n: steps.length })}</li>
+                  <li>{t('rv.hand2')}</li>
+                  <li>{t('rv.hand3')} — <button className="link" data-testid="hand-info" onClick={() => setShowInfo(true)}>{scenario.purpose.trim() ? t('rv.handPurposeOk') : t('rv.handPurposeMissing')}</button> / {t('rv.handMemo', { k: steps.filter((s) => s.annotation.purpose.trim()).length })} <Help topic="scenario" /></li>
+                </ol>
+                <button className="primary" data-testid="btn-export" disabled={!project} onClick={() => setShowExport(true)}>{t('rv.export')}</button>
+              </div>
+            )}
+            {mode === 'replay' && <ReplayPanel scenario={scenario} steps={steps} selId={sel?.id ?? null} session={session} replay={replay} runs={runs} viewRunId={viewRun?.id ?? null} onViewRun={setViewRunId} onGoEdit={goEdit} onSelectStep={setSelId} onChanged={reload} />}
             {sel && sel.pressScreenshot && (
               <div className="row small" style={{ marginBottom: 6, flexWrap: 'wrap' }} data-testid="shot-kind">
                 <button className={showPress ? 'on' : ''} data-testid="shot-kind-press" disabled={!pressArt} onClick={() => setShotKind('press')}>{t('rv.shotPress')}</button>
-                <button className={!showPress ? 'on' : ''} data-testid="shot-kind-after" onClick={() => setShotKind('after')}>{t('rv.shotAfter')}</button>
+                <button className={!showPress ? 'on' : ''} data-testid="shot-kind-after" onClick={() => setShotKind('after')}>{t('rv.shotAfter')}</button><Help topic="shots" />
                 {!pressArt && <span className="muted" data-testid="press-none">{t('rv.pressNone', { status: statusLabel(sel.pressScreenshot.status), reason: sel.pressScreenshot.reason ?? t('shot.noReason') })}</span>}
               </div>
             )}
-            {sel && showPress && (sel.pressScreenshot?.notes?.length ?? 0) > 0 && <div className="note info small" data-testid="press-notes">{sel.pressScreenshot!.notes!.join(' / ')}</div>}
-            {sel ? <ShotView step={sel} art={shot} fallback={fallback} onChanged={reload} /> : <div className="empty">{t('rv.selectLeft')}</div>}
+            {sel && mode === 'export' && showPress && (sel.pressScreenshot?.notes?.length ?? 0) > 0 && <div className="note info small" data-testid="press-notes">{sel.pressScreenshot!.notes!.join(' / ')}</div>}
+            {sel ? <ShotView edit={mode === 'export'} step={sel} art={shot} fallback={fallback} onChanged={reload} /> : <div className="empty">{t('rv.selectLeft')}</div>}
           </div>
           <div className="col side">
             {sel && (<>
@@ -182,21 +213,17 @@ function App() {
                 <span className="small muted">{fmtTime(sel.operationAt)}{sel.origin === 'authored' ? t('rv.addedAt') : sel.origin === 'imported' ? t('rv.importedAtLabel') : ''}</span>
               </div>
               {sel.importedFrom && <div className="small muted" data-testid="sel-imported-from">{t('rv.importedFrom', { name: sel.importedFrom.scenarioName ?? t('rv.unknownName'), seq: sel.importedFrom.seq, time: fmtTime(sel.importedFrom.operationAt) })}</div>}
-              <div className="small" style={{ wordBreak: 'break-all' }}>{stepSummary(sel, lang)}</div>
-              <div className="row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
-                <button data-testid="btn-exclude-step" onClick={() => void toggleInclude(sel)}>{sel.includeInExport ? t('rv.exclude') : t('rv.include')}</button>
-                <button className="danger" data-testid="btn-delete-step" disabled={!!delBlocked} title={delBlocked ?? ''} onClick={() => setDelStep(sel)}>{t('rv.delete')}</button>
-              </div>
-              {delBlocked && <div className="small muted">{delBlocked}</div>}
-              <div className="tabs" role="tablist" style={{ marginTop: 10 }}>
-                <button role="tab" aria-selected={tab === 'intent'} className={tab === 'intent' ? 'on' : ''} data-testid="tab-intent" onClick={() => setTab('intent')}>{t('rv.tabIntent')}</button>
-                <button role="tab" aria-selected={tab === 'replay'} className={tab === 'replay' ? 'on' : ''} data-testid="tab-replay" onClick={() => setTab('replay')}>{t('rv.tabReplay')}</button>
-              </div>
-              {tab === 'intent' && (<>
+              <div className="step-head">{stepSummary(sel, lang)}</div>
+              {mode === 'view' && (<>
+                <AnnotationEditor step={sel} layout="memo" onSaved={reload} />
+                {sel.value && <div className="small" style={{ marginTop: 8, wordBreak: 'break-all' }}>{t('rv.valueLine', { v: valueLabel(sel, lang) || t('rv.none') })}</div>}
+                {find && <div className="small" style={{ marginTop: 8 }} data-testid="findability" data-level={find.level}>{t('rv.find')}: {t(find.level === 'good' ? 'rv.findGood' : 'rv.findWeak')} <Help topic="find" /></div>}
                 {captureProblems(sel, lang).map((p, i) => <div key={i} className="note warn">{p}</div>)}
-                <AnnotationEditor step={sel} onSaved={reload} />
+                <button className="link small" data-testid="write-more" style={{ marginTop: 10 }} onClick={() => setMode('export')}>{t('rv.writeMore')}</button>
+                <details data-testid="step-tools" style={{ marginTop: 14 }}>
+                  <summary>{t('rv.stepTools')}</summary>
                 <div className="f" style={{ marginTop: 10 }}>
-                  <span className="small muted">{t('rv.group')}</span>
+                  <span className="small muted">{t('rv.group')} <Help topic="group" /></span>
                   <div className="row">
                     <select data-testid="group-select" value={sel.groupId && scenario.groups.some((g) => g.id === sel.groupId) ? sel.groupId : ''} onChange={(e) => void setGroup(e.target.value)}>
                       <option value="">{t('rv.none')}</option>
@@ -214,13 +241,27 @@ function App() {
                   {groupErr && <div className="note err">{groupErr}</div>}
                   <div className="row small muted" style={{ marginTop: 3 }}>{t('rv.rangeLabel')}{' '}<input style={{ width: 48 }} value={range.from} placeholder={String(sel.seq)} onChange={(e) => setRange({ ...range, from: e.target.value })} />〜<input style={{ width: 48 }} value={range.to} placeholder={String(sel.seq)} onChange={(e) => setRange({ ...range, to: e.target.value })} />{t('rv.rangeHint')}</div>
                 </div>
+                  <div className="row" style={{ marginTop: 10 }}>
+                    <button className="danger" data-testid="btn-delete-step" disabled={!!delBlocked} title={delBlocked ?? ''} onClick={() => setDelStep(sel)}>{t('rv.delete')}</button>
+                  </div>
+                  {delBlocked && <div className="small muted">{delBlocked}</div>}
+                </details>
+                <details data-testid="tech">
+                  <summary>{t('rv.tech')}</summary>
                 <Details step={sel} dom={dom} shot={afterShot} steps={steps} nextOpAt={nextOpAt} onChanged={reload} />
+                </details>
               </>)}
-              {tab === 'replay' && (<>
-                <div className="sec-title" style={{ marginTop: 8 }}>{t('rv.replayResult')}</div>
-                <StepResultView result={results.get(sel.id)} run={viewRun} onEdit={() => setTab('replay')} />
+              {mode === 'replay' && (<>
+                <div className="sec-title" style={{ marginTop: 12 }}>{t('rv.replayResult')}</div>
+                <StepResultView result={results.get(sel.id)} run={viewRun} onEdit={() => setMode('replay')} />
                 <div className="sec-title" style={{ marginTop: 12 }}>{t('rv.replaySettings')}</div>
                 <StepReplayEditor key={sel.id} step={sel} scenario={scenario} steps={steps} onSaved={reload} />
+              </>)}
+              {mode === 'export' && (<>
+                <div className="row" style={{ marginTop: 6 }}><button data-testid="btn-exclude-step" onClick={() => void toggleInclude(sel)}>{sel.includeInExport ? t('rv.exclude') : t('rv.include')}</button></div>
+                <div className="sec-title" style={{ marginTop: 12 }}>{t('rv.forAi')}</div>
+                <AnnotationEditor step={sel} onSaved={reload} />
+                {captureProblems(sel, lang).map((p, i) => <div key={i} className="note warn">{p}</div>)}
               </>)}
             </>)}
           </div>

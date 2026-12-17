@@ -6,6 +6,7 @@ import { getScenario, listProjects, listScenarios, listSteps, putProject, putSce
 import { SCHEMA_VERSION, hasAnnotation, newId, type Project, type Scenario, type Step } from '../shared/types';
 import { captureLevel, captureProblems, kindLabel, stepSummary } from '../shared/describe';
 import { t, useI18n } from '../ui/i18n';
+import { Help } from '../ui/Help';
 import { SETTINGS_KEY, type RecordSettings } from '../shared/messages';
 
 const params = new URLSearchParams(location.search);
@@ -144,10 +145,11 @@ function App() {
 
   return (
     <div className="sp">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}><Brand /><LangSelect /></div>
+      <Brand />
 
-      <div className="card">
-        <div className="sec-title">{t('sp.target')}</div>
+      {session && <div className="small muted ellipsis" data-testid="recording-to">{t('sp.recordingTo', { name: `${projects.find((p) => p.id === projectId)?.name ?? ''} / ${scenarios.find((x) => x.id === scenarioId)?.name ?? ''}` })}</div>}
+      <div className="card" hidden={!!session}>
+        <div className="sec-title">{t('sp.target')} <Help topic="record" /></div>
         <div className="row">
           <select className="grow" data-testid="project-select" value={projectId} disabled={!!session} onChange={(e) => setProjectId(e.target.value)} aria-label={t('sp.projectAria')}>
             {projects.length === 0 && <option value="">{t('sp.noProject')}</option>}
@@ -175,46 +177,55 @@ function App() {
       </div>
 
       <div className="card">
-        <div className="sec-title">{session ? t('sp.tabFixed') : t('sp.tabShown')}</div>
-        {shownTab?.url ? (<>
-          <div className="ellipsis" data-testid="target-title">{shownTab.title || t('sp.untitled')}</div>
-          <div className="ellipsis small muted">{shownTab.url}</div>
-        </>) : (
-          <div className="small muted">{t('sp.noAccess')}</div>
-        )}
-        {notTarget && <div className="note warn">{t('sp.notTarget')}</div>}
-        <div className="note info small">{(session ? session.followNewTab : settings.followNewTab) ? t('sp.oneTabFollow') : t('sp.oneTabNoFollow')}</div>
-        {session?.pendingSwitch && <div className="note warn" data-testid="pending-switch">{t('sp.pendingSwitch')}</div>}
-      </div>
-
-      <div className="card">
         <div className="status">
           <span className={`dot ${status === 'recording' ? 'rec' : status === 'paused' ? 'pause' : ''}`} />
           <span className={`badge ${status === 'recording' ? 'rec' : status === 'paused' ? 'pause' : ''}`} data-testid="status">{status === 'recording' ? t('sp.statusRec') : status === 'paused' ? t('sp.statusPause') : t('sp.statusIdle')}</span>
           <span className="time" data-testid="elapsed" title={t('sp.elapsedTitle')}>{fmtElapsed(elapsed)}</span>
         </div>
+        <div className="small" style={{ marginTop: 8 }}>
+          <span className="muted">{session ? t('sp.tabFixed') : t('sp.tabShown')}</span> <Help topic="tabOnly" />
+          {shownTab?.url
+            ? <div className="ellipsis" data-testid="target-title" title={shownTab.url}>{shownTab.title || t('sp.untitled')}</div>
+            : <div className="note warn">{t('sp.noAccess')}</div>}
+        </div>
+        {notTarget && <div className="note warn">{t('sp.notTarget')}</div>}
+        {session?.pendingSwitch && <div className="note warn" data-testid="pending-switch">{t('sp.pendingSwitch')}</div>}
         <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
           {!session && <button className="primary" data-testid="btn-start" disabled={busy || !scenarioId || !!replay} onClick={start}>{t('sp.start')}</button>}
           {session?.status === 'recording' && <button data-testid="btn-pause" disabled={busy} onClick={() => act({ t: 'ui:pause' })}>{t('sp.pause')}</button>}
           {session?.status === 'paused' && <button className="primary" data-testid="btn-resume" disabled={busy} onClick={() => act({ t: 'ui:resume' })}>{t('sp.resume')}</button>}
           {session && <button className="danger" data-testid="btn-stop" disabled={busy} onClick={() => act({ t: 'ui:stop' })}>{t('sp.stop')}</button>}
         </div>
-        {session && (
+        {session && (<>
           <div className="row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
             <button data-testid="btn-capture" title={t('sp.captureTitle')} disabled={busy || session.status !== 'recording'} onClick={() => act({ t: 'ui:manual-capture' })}>{t('sp.capture')}</button>
+            <Help topic="capture" />
+          </div>
+          <details className="plain" data-testid="capture-more" open={session.picker || undefined}>
+            <summary className="small">{t('sp.captureMore')}</summary>
+            <div className="row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
             <button data-testid="btn-capture-full" title={t('sp.captureFullTitle')} disabled={busy || session.status !== 'recording'} onClick={() => act({ t: 'ui:manual-capture', mode: 'full-page' })}>{t('sp.captureFull')}</button>
             <button data-testid="btn-capture-element" title={t('sp.captureElTitle')} disabled={busy || session.status !== 'recording' || session.picker} onClick={() => act({ t: 'ui:picker', on: true, shot: 'element' })}>{t('sp.captureEl')}</button>
             <button data-testid="btn-picker" className={session.picker ? 'on' : ''} disabled={busy || session.status !== 'recording'} onClick={() => act({ t: 'ui:picker', on: !session.picker })}>{session.picker ? t('sp.pickerCancel') : t('sp.picker')}</button>
-          </div>
-        )}
+            </div>
+          </details>
+        </>)}
         {session?.picker && <div className="note info">{t('sp.pickerNote')}</div>}
         {replay && !session && <div className="note warn" data-testid="replay-running-note">{t('sp.replayRunning')}</div>}
         {error && <div className="note err" data-testid="error">{error}</div>}
         {session?.needsPermission && <div className="note err" data-testid="needs-permission">{t('sp.interrupted', { reason: session.needsPermission })}</div>}
-        {problems.map((x, i) => <div key={i} className="note warn">{t('sp.stepProblem', { seq: x.seq, p: x.p })}</div>)}
+        {session && problems.map((x, i) => <div key={i} className="note warn">{t('sp.stepProblem', { seq: x.seq, p: x.p })}</div>)}
       </div>
 
-      <div className="card">
+      {session && selected && (
+        <div className="card">
+          <div className="sec-title">{selected.id === sessionSteps.at(-1)?.id ? t('sp.memoLast') : t('sp.memoStep', { seq: selected.seq })}</div>
+          <div className="small ellipsis">{selected.seq}. {stepSummary(selected, lang)}</div>
+          <AnnotationEditor step={selected} layout="panel" onSaved={loadSteps} />
+        </div>
+      )}
+
+      {session && <div className="card">
         <div className="sec-title">{sessionSteps.length ? t('sp.recentWithCount', { n: sessionSteps.length }) : t('sp.recent')}</div>
         {recent.length === 0 ? <div className="small muted">{t('sp.none')}</div> : (
           <ul className="steps-mini" data-testid="recent-steps">
@@ -228,28 +239,19 @@ function App() {
             ))}
           </ul>
         )}
-      </div>
-
-      {selected && (
-        <div className="card">
-          <div className="sec-title">{selected.id === sessionSteps.at(-1)?.id ? t('sp.memoLast') : t('sp.memoStep', { seq: selected.seq })}</div>
-          <div className="small ellipsis">{selected.seq}. {stepSummary(selected, lang)}</div>
-          <AnnotationEditor step={selected} compact onSaved={loadSteps} />
-        </div>
-      )}
+      </div>}
 
       <div className="card">
-        <button data-testid="btn-review" disabled={!activeScenarioId} onClick={openReview} style={{ width: '100%' }}>{t('sp.openReview')}</button>
-        <button data-testid="btn-manage" onClick={openManage} style={{ width: '100%', marginTop: 6 }}>{t('sp.openManage')}</button>
-        <details style={{ marginTop: 8, borderTop: 'none' }} data-testid="record-options">
-          <summary className="small">{t('sp.optSummary')}</summary>
+        <button data-testid="btn-review" className={!session && sessionSteps.length ? 'primary' : ''} disabled={!activeScenarioId} onClick={openReview} style={{ width: '100%' }}>{t('sp.openReview')}</button>
+        <details className="plain" data-testid="settings">
+          <summary className="small">{t('sp.settings')}</summary>
+          <div style={{ marginTop: 6 }}><LangSelect /></div>
+          <div className="sec-title" data-testid="record-options" style={{ marginTop: 10, marginBottom: 0 }}>{t('sp.optSummary')}</div>
           <div className="small muted" style={{ marginTop: 4 }}>{t('sp.optNote')}</div>
           <label className="row small" style={{ gap: 4, marginTop: 6, alignItems: 'flex-start' }}><input type="checkbox" data-testid="opt-press-shot" disabled={!!session} checked={settings.pressShot !== false} onChange={(e) => changeSetting({ pressShot: e.target.checked })} /><span>{t('sp.optPress')}</span></label>
           <label className="row small" style={{ gap: 4, marginTop: 6, alignItems: 'flex-start' }}><input type="checkbox" data-testid="opt-before-shot" disabled={!!session} checked={!!settings.beforeShot} onChange={(e) => changeSetting({ beforeShot: e.target.checked })} /><span>{t('sp.optBefore')}</span></label>
           <label className="row small" style={{ gap: 4, marginTop: 6, alignItems: 'flex-start' }}><input type="checkbox" data-testid="opt-follow-tab" disabled={!!session} checked={!!settings.followNewTab} onChange={(e) => toggleFollow(e.target.checked)} /><span>{t('sp.optFollow')}</span></label>
-        </details>
-        <details style={{ marginTop: 8, borderTop: 'none' }}>
-          <summary className="small">{t('sp.accessSummary')}</summary>
+          <div className="sec-title" style={{ marginTop: 12, marginBottom: 0 }}>{t('sp.accessSummary')}</div>
           <div className="small muted" style={{ marginTop: 4 }}>
             {t('sp.accessBody')}
           </div>
@@ -257,6 +259,7 @@ function App() {
             <span className="small grow">{allSites ? t('sp.allSitesOn') : t('sp.allSitesOff')}</span>
             {!allSites ? <button className="small" onClick={requestAllSites}>{t('sp.grant')}</button> : <button className="small" onClick={() => chrome.permissions.remove({ origins: ['<all_urls>'] }).then(() => setAllSites(false))}>{t('sp.revoke')}</button>}
           </div>
+          <button data-testid="btn-manage" onClick={openManage} style={{ width: '100%', marginTop: 12 }}>{t('sp.openManage')}</button>
         </details>
         <div className="small muted" style={{ marginTop: 6 }}>{t('sp.local')}</div>
       </div>

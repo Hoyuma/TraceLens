@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
+import { findability,
   buildStepTree, cleanReplayConfig, editLockReason, effectiveParents, moveStepChanges, planOriginPatterns, planStepDrop, replayOptionsFor,
   sameReplayConfig, undefinedTemplateVariables, validateReplayConfig, validateSelectorText, validateWaitCondition, variableReport, visibleNodes,
   type GroupNode, type TreeNode,
@@ -160,5 +160,17 @@ describe('記録中の制約', () => {
     expect(editLockReason(sc, 'scn_1')).toContain('記録中');
     expect(editLockReason(sc, 'scn_2')).toBeNull();
     expect(editLockReason(sc, undefined)).toBeNull();
+  });
+});
+
+describe('見つけやすさ', () => {
+  it('1 件に絞れて位置に頼らない候補があれば good、なければ weak、要素がなければ null', () => {
+    const c = (over: object) => ({ kind: 'id', selector: '#a', language: 'css', matchCount: 1, scope: 'document', stability: 'unverified', stabilityNote: '', ...over });
+    const step = (...selectors: object[]) => ({ target: { selectors } }) as unknown as Parameters<typeof findability>[0];
+    expect(findability(step(c({ stability: 'suspect', selector: 'x' }), c({})))).toEqual({ level: 'good', selector: '#a' });
+    expect(findability(step(c({ stability: 'suspect' })))?.level).toBe('weak');
+    expect(findability(step(c({ matchCount: 3 })))?.level).toBe('weak');
+    expect(findability(step())?.level).toBe('weak');
+    expect(findability({ target: undefined })).toBeNull();
   });
 });

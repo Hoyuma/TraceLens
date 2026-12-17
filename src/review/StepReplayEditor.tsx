@@ -8,6 +8,7 @@ import type { Scenario, Step, StepReplayConfig } from '../shared/types';
 import { cleanReplayConfig, sameReplayConfig, undefinedTemplateVariables, validateReplayConfig, validateSelectorText } from './logic';
 import { WaitEditor } from './WaitEditor';
 import { DomPreviewDialog } from './DomPreviewDialog';
+import { Help } from '../ui/Help';
 
 const isSecretStep = (s: Step) => s.value?.kind === 'redacted' || !!s.value?.redacted;
 
@@ -50,13 +51,11 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
 
   return (
     <div data-testid="replay-editor">
-      <div className="small muted" style={{ marginBottom: 6 }}>{t('sre.intro')}</div>
-      <label className="row" style={{ gap: 4 }}><input type="checkbox" data-testid="replay-skip" checked={!!draft.skip} onChange={(e) => { const on = e.target.checked; set({ skip: on }); }} />{t('sre.skip')}</label>
-      <div className="small muted">{t('sre.skipNote')}</div>
+      <label className="row" style={{ gap: 4 }}><input type="checkbox" data-testid="replay-skip" checked={!!draft.skip} onChange={(e) => { const on = e.target.checked; set({ skip: on }); }} />{t('sre.skip')} <Help topic="skip" /></label>
 
       {takesValue && (
         <div className="f" style={{ marginTop: 10 }}>
-          <span className="small muted">{t('sre.valueTitle')}</span>
+          <span className="small muted">{t('sre.valueTitle')} <Help topic="tpl" /></span>
           {secret ? (<>
             <label className="row small" style={{ gap: 4 }}>
               <input type="radio" name={`sv-${step.id}`} data-testid="replay-secret-wait" checked={!useTemplate} onChange={() => { const { valueTemplate: _x, ...rest } = draft; setDraft(rest); setMsg(''); }} />
@@ -106,8 +105,14 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
         </div>
       )}
 
+      <div className="f" style={{ marginTop: 10 }}>
+        <span className="small muted">{t('sre.waitTitle')} <Help topic="wait" /></span>
+        <WaitEditor value={draft.wait} onChange={(w) => { if (w) set({ wait: w }); else { const { wait: _x, ...rest } = draft; setDraft(rest); setMsg(''); } }} allowDefault={step.kind !== 'wait'} />
+      </div>
+
       {takesSelector && (
-        <div className="f" style={{ marginTop: 10 }}>
+        <details className="plain" data-testid="replay-sel-details" open={!!step.replay?.selector || undefined}>
+          <summary>{t('sre.selAdvanced')} <Help topic="selector" /></summary>
           <span className="small muted">{t('sre.selTitle')}</span>
           <div className="row">
             <select data-testid="replay-sel-lang" style={{ width: 80 }} value={sel?.language ?? 'css'} onChange={(e) => set({ selector: { language: e.target.value as 'css' | 'xpath', selector: sel?.selector ?? '' } })}>
@@ -130,14 +135,11 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
           )}
           {selErr && <div className="note err" data-testid="replay-sel-error">{selErr}</div>}
           <div className="small muted">{t('sre.selNote')}</div>
-        </div>
+        </details>
       )}
 
-      <div className="f" style={{ marginTop: 10 }}>
-        <span className="small muted">{t('sre.waitTitle')}</span>
-        <WaitEditor value={draft.wait} onChange={(w) => { if (w) set({ wait: w }); else { const { wait: _x, ...rest } = draft; setDraft(rest); setMsg(''); } }} allowDefault={step.kind !== 'wait'} />
-      </div>
-
+      <details className="plain" data-testid="replay-fail-details" open={!!step.replay?.onFail || !!step.replay?.timeoutMs || undefined}>
+        <summary>{t('sre.failAdvanced')} <Help topic="fail" /></summary>
       <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
         <label className="row small" style={{ gap: 4 }}>{t('sre.onFail')}
           <select data-testid="replay-onfail" style={{ width: 'auto' }} value={draft.onFail ?? 'stop'} onChange={(e) => set({ onFail: e.target.value as 'stop' | 'continue' })}>
@@ -149,6 +151,7 @@ export function StepReplayEditor({ step, scenario, steps, onSaved }: { step: Ste
         </label>
       </div>
       <div className="small muted">{t('sre.failNote')}</div>
+      </details>
 
       {errors.length > 0 && <div className="note err" data-testid="replay-errors">{t('sre.cannotSave', { errs: errors.join(' / ') })}</div>}
       <div className="row" style={{ marginTop: 8 }}>

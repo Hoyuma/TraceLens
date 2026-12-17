@@ -23,6 +23,11 @@ describe('辞書', () => {
   it('英訳は原則の表現を守る（セレクターを stable と呼ばない）', () => {
     for (const k of Object.keys(en) as TKey[]) expect(en[k], k).not.toMatch(/\bstable\b/i);
   });
+  it('「？」の説明は、できること・使う場面・例の 3 行にそろえる', () => {
+    const keys = (Object.keys(ja) as TKey[]).filter((k) => k.startsWith('help.') && !k.startsWith('help._'));
+    expect(keys.length).toBeGreaterThan(15);
+    for (const k of keys) for (const d of [ja, en]) expect(d[k].split('\n').filter((l) => l.trim()), k).toHaveLength(3);
+  });
   it('「未確認」は unverified、「未記入」は not entered', () => {
     expect(en['common.unverified']).toBe('unverified');
     expect(en['ann.notEntered']).toMatch(/not entered/i);

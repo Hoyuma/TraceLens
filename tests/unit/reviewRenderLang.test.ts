@@ -41,8 +41,8 @@ describe('レビュー画面の言語切り替え', () => {
   const text = (id: string) => q(id)?.textContent ?? '';
 
   it('既定は日本語で、言語選択がある（英語向けの注記は出ない）', () => {
-    expect(text('btn-replay')).toBe('再生');
-    expect(text('btn-export')).toBe('AI向けZIPを出力…');
+    expect(text('btn-replay')).toBe('再生する');
+    expect(text('mode-export')).toBe('AIに渡す');
     expect(q('lang-select')).not.toBeNull();
     expect((q('lang-select') as HTMLSelectElement).value).toBe('ja');
     expect(q('lang-note')).toBeNull();
@@ -57,9 +57,9 @@ describe('レビュー画面の言語切り替え', () => {
     });
     await flush();
     expect(text('btn-replay')).toBe('Replay');
-    expect(text('btn-export')).toBe('Export ZIP for AI…');
+    expect(text('mode-export')).toBe('Hand to AI');
     expect(text('btn-info')).toBe('Scenario info');
-    expect(text('step-list-wrap')).toContain('Operations (total: 2 / to export: 2)');
+    expect(text('step-list-wrap')).toContain('Operations (2)');
     expect(text('btn-add-step')).toBe('+ Add step…');
     expect(q('lang-note')?.textContent).toMatch(/stay in Japanese/);
     expect((store[SETTINGS_KEY] as { lang?: string }).lang).toBe('en');
@@ -75,7 +75,7 @@ describe('レビュー画面の言語切り替え', () => {
   it('別のページでの切り替え（storage の変更）が反映され、日本語に戻る', async () => {
     await act(async () => { changeListeners.forEach((f) => f({ [SETTINGS_KEY]: { newValue: { lang: 'ja' } } }, 'local')); });
     await flush();
-    expect(text('btn-replay')).toBe('再生');
+    expect(text('btn-replay')).toBe('再生する');
     expect(q('lang-note')).toBeNull();
   });
 });

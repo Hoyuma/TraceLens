@@ -3,6 +3,7 @@ import { patchArtifact } from '../shared/db';
 import type { Artifact, ImageMask, Rect, Step } from '../shared/types';
 import { fmtTime } from '../shared/describe';
 import { phaseLabel, statusLabel, t } from '../ui/i18n';
+import { Help } from '../ui/Help';
 import { maskKindOf, normalizeCrop, targetRectInImage, toCropSpace } from '../ui/image';
 
 type EditMode = 'fill' | 'blur' | 'crop' | null;
@@ -14,7 +15,8 @@ export function useBlobUrl(blob?: Blob) {
   return url;
 }
 
-export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?: Artifact; fallback?: { step: Step; art: Artifact }; onChanged: () => void }) {
+/** edit: 塗りつぶしなど、出力に向けた編集の操作を出す */
+export function ShotView({ step, art, fallback, edit, onChanged }: { edit: boolean; step: Step; art?: Artifact; fallback?: { step: Step; art: Artifact }; onChanged: () => void }) {
   const url = useBlobUrl(art?.blob);
   const fbUrl = useBlobUrl(art ? undefined : fallback?.art.blob);
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
@@ -22,7 +24,7 @@ export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?:
   const [draft, setDraft] = useState<Rect | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => { setNat(null); setMode(null); setDraft(null); }, [art?.id]);
+  useEffect(() => { setNat(null); setMode(null); setDraft(null); }, [art?.id, edit]);
 
   if (!art) {
     return (
@@ -37,6 +39,8 @@ export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?:
       </div>
     );
   }
+  // 押下時の画面の注記は「AIに渡す」で全文を出す。それ以外では、どの画像にも付く定型の 1 件だけなら出さない
+  const showTiming = !!art.meta?.timingNote && (art.phase !== 'at-press' || (!edit && (step.pressScreenshot?.notes?.length ?? 2) > 1));
   const vp = art.meta?.viewport;
   const tr = art.meta?.targetRectAtCapture;
   const pct = (v: number, total: number) => `${(v / total) * 100}%`;
@@ -74,14 +78,14 @@ export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?:
         <span className="badge">{phaseLabel(art.phase)}</span>
         <span className="small" data-testid="shot-time">{t('shot.capturedAt', { time: fmtTime(art.capturedAt) })}<span className="muted">{t('shot.opTime', { time: fmtTime(step.operationAt) })}</span></span>
         <span style={{ flex: 1 }} />
-        <button data-testid="btn-mask" className={mode === 'fill' ? 'on' : ''} onClick={() => setMode(mode === 'fill' ? null : 'fill')}>{mode === 'fill' ? t('shot.fillEnd') : t('shot.fillAdd')}</button>
+        {edit && <><button data-testid="btn-mask" className={mode === 'fill' ? 'on' : ''} onClick={() => setMode(mode === 'fill' ? null : 'fill')}>{mode === 'fill' ? t('shot.fillEnd') : t('shot.fillAdd')}</button>
         <button data-testid="btn-blur" className={mode === 'blur' ? 'on' : ''} onClick={() => setMode(mode === 'blur' ? null : 'blur')}>{mode === 'blur' ? t('shot.blurEnd') : t('shot.blurAdd')}</button>
         <button data-testid="btn-crop" className={mode === 'crop' ? 'on' : ''} onClick={() => setMode(mode === 'crop' ? null : 'crop')}>{mode === 'crop' ? t('shot.cropEnd') : t('shot.cropAdd')}</button>
         {art.crop && <button data-testid="btn-crop-reset" onClick={resetCrop}>{t('shot.cropReset')}</button>}
-        <label className="row small" style={{ gap: 3 }}><input type="checkbox" data-testid="shot-include" checked={art.includeInExport} onChange={async (e) => { const on = e.target.checked; await patchArtifact(art.id, (a) => { a.includeInExport = on; }); onChanged(); }} />{t('shot.include')}</label>
+        <label className="row small" style={{ gap: 3 }}><input type="checkbox" data-testid="shot-include" checked={art.includeInExport} onChange={async (e) => { const on = e.target.checked; await patchArtifact(art.id, (a) => { a.includeInExport = on; }); onChanged(); }} />{t('shot.include')}</label><Help topic="mask" /></>}
       </div>
       {mode && <div className="note info">{t(MODE_HELP[mode])}</div>}
-      <div className="note warn small" data-testid="shot-ocr-note">{t('shot.ocr')}</div>
+      {edit && <div className="note warn small" data-testid="shot-ocr-note">{t('shot.ocr')}</div>}
       <div ref={wrap} className={`shot-wrap ${mode ? 'masking' : ''} ${viewCrop ? 'cropped' : ''}`} data-testid="shot" style={viewCrop && vb ? { width: `min(100%, ${vb.width}px)`, aspectRatio: `${vb.width} / ${vb.height}` } : undefined} onMouseDown={down} onMouseMove={move} onMouseUp={up} onMouseLeave={() => { if (start.current) void up(); }}>
         <img src={url} alt={t('shot.alt', { seq: step.seq })} style={viewCrop && nat ? { position: 'absolute', maxWidth: 'none', width: pct(nat.w, viewCrop.width), left: pct(-viewCrop.x, viewCrop.width), top: pct(-viewCrop.y, viewCrop.height) } : undefined} onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
         {hl && vb && <div className="hl" data-testid="highlight" style={{ left: pct(hl.x, vb.width), top: pct(hl.y, vb.height), width: pct(hl.width, vb.width), height: pct(hl.height, vb.height) }} />}
@@ -91,12 +95,12 @@ export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?:
           if (!r) return null;
           const kind = maskKindOf(m);
           return (
-            <div key={i} className={`mask ${kind === 'blur' ? 'blur' : ''}`} data-testid="mask" data-kind={kind} style={{ left: pct(r.x, vb.width), top: pct(r.y, vb.height), width: pct(r.width, vb.width), height: pct(r.height, vb.height) }}><button title={kind === 'blur' ? t('shot.delBlur') : t('shot.delFill')} onMouseDown={(e) => e.stopPropagation()} onClick={() => removeMask(i)}>×</button></div>
+            <div key={i} className={`mask ${kind === 'blur' ? 'blur' : ''}`} data-testid="mask" data-kind={kind} style={{ left: pct(r.x, vb.width), top: pct(r.y, vb.height), width: pct(r.width, vb.width), height: pct(r.height, vb.height) }}>{edit && <button title={kind === 'blur' ? t('shot.delBlur') : t('shot.delFill')} onMouseDown={(e) => e.stopPropagation()} onClick={() => removeMask(i)}>×</button>}</div>
           );
         })}
         {nat && vb && draft && <div className={`mask draft ${mode === 'crop' ? 'crop' : ''}`} style={{ left: pct(draft.x - vb.x, vb.width), top: pct(draft.y - vb.y, vb.height), width: pct(draft.width, vb.width), height: pct(draft.height, vb.height) }} />}
       </div>
-      {((art.masks?.length ?? 0) > 0 || art.crop) && (
+      {edit && ((art.masks?.length ?? 0) > 0 || art.crop) && (
         <ul className="small" style={{ margin: '4px 0', paddingLeft: 18 }} data-testid="edit-list">
           {art.crop && <li data-testid="edit-crop">{t('shot.editCrop', { w: Math.round(art.crop.width), h: Math.round(art.crop.height), x: Math.round(art.crop.x), y: Math.round(art.crop.y) })}{nat && !crop && <span className="muted">{' '}{t('shot.cropInvalid')}</span>}</li>}
           {(art.masks ?? []).map((m, i) => (
@@ -108,8 +112,8 @@ export function ShotView({ step, art, fallback, onChanged }: { step: Step; art?:
         {step.target ? (tr ? t('shot.orange') : t('shot.noPos', { note: art.meta?.targetRectNote ?? t('shot.noPosDefault') })) : t('shot.noTarget')}
         {(art.masks ?? []).some((m) => maskKindOf(m) === 'fill') && ` / ${t('shot.fillCount', { n: art.masks!.filter((m) => maskKindOf(m) === 'fill').length })}`}
         {(art.masks ?? []).some((m) => maskKindOf(m) === 'blur') && ` / ${t('shot.blurCount', { n: art.masks!.filter((m) => maskKindOf(m) === 'blur').length })}`}
-        {crop && ` / ${t('shot.cropped')}`} / {t('shot.visibleOnly')}{viewCrop && tr && !hl && ` ${t('shot.outCropPos')}`}
-        {art.meta?.timingNote && <div className="note warn" data-testid="timing-note">{art.meta.timingNote}</div>}
+        {crop && ` / ${t('shot.cropped')}`}{edit && ` / ${t('shot.visibleOnly')}`}{viewCrop && tr && !hl && ` ${t('shot.outCropPos')}`}
+        {showTiming && <div className="note warn" data-testid="timing-note">{art.meta?.timingNote}</div>}
       </div>
     </div>
   );
