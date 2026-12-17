@@ -347,6 +347,16 @@ try {
   await page.click('#nav-entry');
   await sleep(800);
   check('H05', '終了後の操作は記録されない', (await dump(panel)).steps.length === nAfterStop, '');
+  // 記録を終えた直後のパネルに、調査の確認リストが出る。状態を付けると保存され、出力に載る（X19）
+  await panel.waitForSelector('[data-testid="panel-checklist"] [data-testid="checklist-item"]');
+  const chkItems = await panel.locator('[data-testid="panel-checklist"] [data-testid="checklist-item"]').count();
+  await panel.selectOption('[data-testid="panel-checklist"] [data-id="existing"] [data-testid="checklist-status"]', 'recorded');
+  await panel.fill('[data-testid="panel-checklist"] [data-id="failure"] [data-testid="checklist-note"]', 'テスト環境では失敗を起こせない');
+  await panel.selectOption('[data-testid="panel-checklist"] [data-id="failure"] [data-testid="checklist-status"]', 'unverifiable');
+  await sleep(700);
+  await panel.screenshot({ path: resolve(out, 'panel-checklist.png') });
+  const chkSaved = (await dump(panel)).scenarios[0].checklist;
+  check('H07', '記録を終えた直後のパネルに確認リスト（8 項目）が出て、付けた状態とメモが保存される', chkItems === 8 && chkSaved?.existing?.status === 'recorded' && chkSaved?.failure?.status === 'unverifiable' && chkSaved?.failure?.note === 'テスト環境では失敗を起こせない', JSON.stringify({ chkItems, chkSaved }));
   check('H06', '環境情報（ブラウザ・拡張バージョン）がセッションに保存される', /Chrom/.test(db.scenarios[0].sessions[0].environment.userAgent) && !!db.scenarios[0].sessions[0].environment.extensionVersion, JSON.stringify(db.scenarios[0].sessions[0].environment.brands));
 
   // --- 16. パスワードが保存データのどこにも無い ---
@@ -636,6 +646,9 @@ try {
       && entry.steps.every((x) => domPaths.has(x.domPath)) && scr.includes('ラベルは簡易推定の候補')
       && ![PASSWORD, MEMO, '5000', 'mock-csrf-input', 'mock-csrf-meta'].some((v) => scr.includes(v) || text('screens.json').includes(v)),
     JSON.stringify({ status: scrJson.status, screens: scrJson.screens.map((s) => [s.title, s.controls.length, s.buttons.length, s.tables.length]), pj: pjCtl && { l: pjCtl.labelCandidates, n: pjCtl.options.length, c: pjCtl.maxCount } }));
+
+  const scmd = text('scenario.md');
+  check('X19', '確認リストが scenario.md・実装依頼に載る（付けた状態とメモ、未設定は「未確認」）', scmd.includes('| 入力済み・登録済みのデータがあるときの画面 | 記録した |') && scmd.includes('| 保存・登録ができなかったときの表示（重複・通信の失敗など） | 確かめられない | テスト環境では失敗を起こせない |') && scmd.includes('| 初めて開いたとき（入力する前）の画面 | 未確認 |') && req.includes('確かめられない（テスト環境では失敗を起こせない）') && JSON.parse(text('steps.json')).checklist.length === 8, '');
 
   writeFileSync(resolve(out, 'export-file-list.txt'), names.sort().join('\n'));
   for (const f of ['scenario.md', 'input-mapping.md', 'README.md', 'implementation-request.md', 'manifest.json', 'screens.md']) writeFileSync(resolve(out, `sample-${f}`), text(f));

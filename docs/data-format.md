@@ -47,7 +47,7 @@ tests/e2e/       実ブラウザ検証（Playwright）
 | 対象 | 主な項目 |
 |---|---|
 | Project | `id` `name` `description` `createdAt` |
-| Scenario | `name` `purpose` `preconditions` `expectedResult` `openQuestions` `sessions[]`（記録日時・状態・ブラウザ等の環境・一時停止履歴） `groups[]` `replacementRules[]` `variables[]`(v2) `urlRewrites[]`(v2・省略可。再生時の URL の置き換え `id` `from` `to` `enabled`) |
+| Scenario | `name` `purpose` `preconditions` `expectedResult` `openQuestions` `sessions[]`（記録日時・状態・ブラウザ等の環境・一時停止履歴） `groups[]` `replacementRules[]` `variables[]`(v2) `urlRewrites[]`(v2・省略可。再生時の URL の置き換え `id` `from` `to` `enabled`) `checklist`(追加・省略可。調査の確認リスト。項目 ID → `{ status, note? }`。`status`: `unchecked` / `recorded` / `not-applicable` / `unverifiable`。未設定の項目は `unchecked`。項目は `initial` `existing` `validation` `success` `failure` `undo` `dependent` `many` で、文言は `src/shared/checklist.ts`) |
 | StepGroup | `id` `name` `parentId`(v2, null は最上位) `order`(v2, 同じ親の中の表示順) |
 | ReplacementRule | `find` `replaceWith` `enabled` `isRegex`(v2) `flags`(v2) |
 | ScenarioVariable (v2) | `id` `name` `defaultValue` `description` `secret`。secret の変数は既定値を保存しない（保存 API が落とす） |
@@ -193,6 +193,7 @@ tracelens-export/
   implementation-request.md   実装担当AIに渡す依頼文のひな型
   manifest.json               schemaVersion、出力日時、成果物一覧、除外した手順番号
   steps.json                  構造化された操作記録
+  （scenario.md の「調査の確認リスト」と steps.json の checklist に、人が付けた確認リストの状態とメモ。実装依頼に未確認・確かめられない項目）
   screens.md / screens.json   画面ごとのまとめ（入力欄・選択肢・ボタン・表の列・見出し。出力した DOM から作る）
   screenshots/step-NNNN-<stepId>.1-press.png   押下時の画面（どこを操作したかはこれを見る）
   screenshots/step-NNNN-<stepId>.2-after.png   操作後の画面
