@@ -1,12 +1,12 @@
 // 操作時点の DOM を文字列化する。
 // - script/style の中身は保存しない
-// - 機密欄の value 属性は出力しない。フォームの現在値は formState に別途保存（機密欄は redacted）
+// - 機密欄（パスワード・隠し項目のトークンなど）の value 属性と、トークンの meta の content は出力しない。フォームの現在値は formState に別途保存（機密欄は redacted）
 // - open Shadow DOM は <template shadowrootmode="open"> として展開
 // - iframe の中身は展開しない（フレーム内で操作があれば、そのフレーム自身のスナップショットを取る）
 // - box を渡すと、各要素に data-tracelens-box="x,y,w,h"（取得時点の位置。トップのビューポート基準, CSS px）を付ける。
 //   レビュー画面で、セレクターに一致した要素を画像の上に示すためのもの。画像の取得時刻とは別の時点の位置。
 import type { FormStateEntry } from './types';
-import { isSensitiveField } from './sensitive';
+import { isSensitiveField, isTokenMeta, TOKEN_REDACTED_ATTR } from './sensitive';
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const OWN_TAG = 'tracelens-overlay';
@@ -34,12 +34,15 @@ export function serializeDom(root: Node, maxChars = 3_000_000, collectForm = tru
     const tag = el.tagName.toLowerCase();
     if (tag === OWN_TAG) return; // TraceLens 自身のオーバーレイは記録に含めない
     const sensitive = isSensitiveField(el);
+    const tokenMeta = tag === 'meta' && isTokenMeta(el.getAttribute('name'));
     let s = `<${tag}`;
     for (const a of Array.from(el.attributes)) {
       if (sensitive && a.name.toLowerCase() === 'value') continue;
+      if (tokenMeta && a.name.toLowerCase() === 'content') continue;
       if (a.name.toLowerCase() === BOX_ATTR) continue; // ページ自身が持つ同名の属性は、位置の記録と混同しないよう出力しない
       s += ` ${a.name}="${escAttr(a.value)}"`;
     }
+    if (tokenMeta || (sensitive && el.getAttribute('type')?.toLowerCase() === 'hidden')) s += ` ${TOKEN_REDACTED_ATTR}="token"`;
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
       const r = ++ref;
       s += ` data-tracelens-ref="${r}"`;

@@ -302,13 +302,13 @@ export function editLockReason(scenario: Pick<Scenario, 'id'>, recordingScenario
 }
 
 /**
- * 出力の画像のファイル名（screenshots/step-NNNN-<stepId>.png / .press.png）から、手順と画像の成果物を引く。
+ * 出力の画像のファイル名（screenshots/step-NNNN-<stepId>.1-press.png / .2-after.png / .png。旧形式は .press.png）から、手順と画像の成果物を引く。
  * 成果物 ID はファイル名から組み立てず、手順の参照（screenshot / pressScreenshot）を使う。
  */
 export function exportImageTarget(path: string, steps: readonly Step[]): { stepId: string; artifactId?: string; press: boolean } | null {
-  const m = /step-\d{4}-(.+?)(\.press)?\.png$/.exec(path);
+  const m = /step-\d{4}-(.+?)(\.1-press|\.press|\.2-after)?\.png$/.exec(path);
   if (!m) return null;
-  const press = !!m[2];
+  const press = m[2] === '.1-press' || m[2] === '.press';
   const st = steps.find((s) => s.id === m[1]);
   if (!st) return null;
   return { stepId: st.id, press, artifactId: press ? st.pressScreenshot?.artifactId : st.screenshot.artifactId };

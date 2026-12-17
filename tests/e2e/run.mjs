@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { unzipSync, strFromU8 } from 'fflate';
 
 const require = createRequire(import.meta.url);
@@ -513,7 +513,7 @@ try {
   const zip = unzipSync(new Uint8Array(readFileSync(zipPath)));
   const names = Object.keys(zip).filter((n) => !n.endsWith('/'));
   const text = (n) => strFromU8(zip[`tracelens-export/${n}`]);
-  const required = ['README.md', 'scenario.md', 'input-mapping.md', 'implementation-request.md', 'manifest.json', 'steps.json'];
+  const required = ['README.md', 'scenario.md', 'input-mapping.md', 'implementation-request.md', 'manifest.json', 'steps.json', 'index.html'];
   check('X01', 'ZIP に必須ファイルとディレクトリが揃っている', required.every((f) => names.includes(`tracelens-export/${f}`)) && ['screenshots/', 'dom/', 'elements/'].every((d) => names.some((n) => n.startsWith(`tracelens-export/${d}`))), `${names.length} files`);
   const stepsJson = JSON.parse(text('steps.json'));
   const manifest = JSON.parse(text('manifest.json'));
@@ -526,7 +526,7 @@ try {
     if (s.artifacts.element.path && JSON.parse(text(s.artifacts.element.path)).stepId !== s.id) { refOk = false; refProblems.push(`${s.seq}:element-id`); }
     if (s.artifacts.dom.path && !text(s.artifacts.dom.path).includes(`stepId=${s.id}`)) { refOk = false; refProblems.push(`${s.seq}:dom-id`); }
   }
-  const artifactFiles = names.filter((n) => /\/(screenshots|dom|elements)\//.test(n));
+  const artifactFiles = names.filter((n) => n !== 'tracelens-export/index.html' && /\/(screenshots|dom|elements)\//.test(n));
   const orphan = artifactFiles.filter((n) => !stepsJson.steps.some((s) => n.includes(s.id)));
   check('X02', '画像・DOM・要素・手順がステップIDで対応し、参照切れ・孤立ファイルがない', refOk && orphan.length === 0 && manifest.schemaVersion === 2 && stepsJson.schemaVersion === 2 && manifest.steps.length === stepsJson.steps.length, JSON.stringify([refProblems, orphan, manifest.schemaVersion, stepsJson.schemaVersion, manifest.steps.length, stepsJson.steps.length]));
   const scenarioMd = text('scenario.md');
@@ -574,6 +574,33 @@ try {
   const zipPngHashes = names.filter((n) => n.endsWith('.png')).map((n) => createHash('sha256').update(zip[n]).digest('hex'));
   check('X13', 'ZIP 内の画像はすべて再エンコードされたもので、保存済み原本と同一のバイト列は含まれない', zipPngHashes.length > 5 && zipPngHashes.every((h) => !origBlobs.includes(h)), `zip png=${zipPngHashes.length}, originals=${origBlobs.length}`);
   check('X14', '出力後も保存済みの記録（原本・置換前の値）は変更されていない', (await dump(review)).steps.find((s) => s.id === memoId).value.text === MEMO && px.masksInDb === 1, '');
+
+  // 隠し項目のトークン: 保存データにも ZIP にも値がなく、トークンでない隠し項目は残る
+  const tokenDb = JSON.stringify((await dump(review)).artifacts.filter((a) => a.type === 'dom'));
+  check('X15', '隠し項目と meta のトークンの値を保存も出力もせず、ほかの隠し項目は残す', ['mock-csrf-meta', 'mock-csrf-input'].every((v) => !tokenDb.includes(v) && !allText.includes(v)) && allText.includes('data-tracelens-redacted="token"') && allText.includes('MOCK-ENTRY'), '');
+  // 操作位置の枠: 位置を確認できた押下時の画面に描かれている（対象の左端のすぐ外側の色で確かめる）
+  const marked = stepsJson.steps.filter((s) => s.artifacts.pressScreenshot?.targetMarker?.drawn);
+  const markPx = marked.length ? await review.evaluate(async ({ bytes, r, vp }) => {
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+    const k = bmp.width / vp.width;
+    return [...g.getImageData(Math.floor(r.x * k) - 3, Math.round((r.y + r.height / 2) * k), 1, 1).data].slice(0, 3);
+  }, { bytes: [...zip[`tracelens-export/${marked[0].artifacts.pressScreenshot.path}`]], r: marked[0].artifacts.pressScreenshot.targetRectAtCapture, vp: marked[0].artifacts.pressScreenshot.viewport }) : null;
+  check('X16', '押下時の画面に、操作した要素の枠が描かれている', JSON.stringify(markPx) === '[226,87,43]', JSON.stringify({ marked: marked.map((s) => s.seq), markPx }));
+  // index.html: 展開したファイルとして開き、画像が読み込まれる
+  const unz = resolve(out, 'unzipped');
+  for (const n of names) { const f = resolve(unz, n); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, zip[n]); }
+  const idx = await context.newPage();
+  await idx.goto(pathToFileURL(resolve(unz, 'tracelens-export/index.html')).href);
+  const idxRes = await idx.evaluate(async () => {
+    const imgs = [...document.images]; imgs.forEach((i) => { i.loading = 'eager'; });
+    await Promise.all(imgs.map((i) => i.decode().catch(() => {})));
+    return { total: imgs.length, ok: imgs.filter((i) => i.naturalWidth > 0).length, sections: document.querySelectorAll('section').length, overflow: document.documentElement.scrollWidth > innerWidth };
+  });
+  check('X17', 'index.html をファイルとして開くと、全手順と画像が表示される', idxRes.total > 5 && idxRes.ok === idxRes.total && idxRes.sections === stepsJson.steps.length && !idxRes.overflow, JSON.stringify(idxRes));
+  await idx.locator(`#s${marked[0]?.seq ?? stepsJson.steps[0].seq}`).scrollIntoViewIfNeeded();
+  await idx.screenshot({ path: resolve(out, 'export-index.png') });
+  await idx.close();
 
   writeFileSync(resolve(out, 'export-file-list.txt'), names.sort().join('\n'));
   for (const f of ['scenario.md', 'input-mapping.md', 'README.md', 'implementation-request.md', 'manifest.json']) writeFileSync(resolve(out, `sample-${f}`), text(f));
