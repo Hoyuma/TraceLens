@@ -1,8 +1,8 @@
 // 部分再生・スキップ・待機（要素が押せる状態・指定した時間）・停止位置。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { evaluateWait, isEnabledElement, waitFor } from '../../src/replay/core';
+import { evaluateWait, executeAction, isEnabledElement, waitFor } from '../../src/replay/core';
 import { shouldBreak } from '../../src/background/replayLogic';
-import { DEFAULT_REPLAY_TIMEOUT_MS, buildReplayPlan, delayOf } from '../../src/shared/replay';
+import { DEFAULT_REPLAY_TIMEOUT_MS, buildReplayPlan, delayOf, type ResolvedReplayAction } from '../../src/shared/replay';
 import { waitLabel } from '../../src/shared/describe';
 import { buildExport } from '../../src/shared/export';
 import { FULL_RANGE, cleanReplayConfig, rangeFromStep, replayPlanFor, validateWaitCondition, type ReplayRange } from '../../src/review/logic';
@@ -20,13 +20,34 @@ describe('再生計画: 停止位置・指定した時間の待機', () => {
     expect(plan[1].pauseBefore).toBe(true);
   });
 
-  it('指定した時間の待機は、上限時間とは別に数える（上限時間に待つ時間を足す）', () => {
+  it('指定した時間の待機は、対象要素を探す上限時間に足さない（計画の timeoutMs は設定のまま）', () => {
     const steps = [mkStep(1, { kind: 'click', replay: { wait: { kind: 'delay', delayMs: 3000 } } }), mkStep(2, { kind: 'click', replay: { wait: { kind: 'delay', delayMs: 2000 }, timeoutMs: 5000 } })];
     const plan = buildReplayPlan(SC, steps);
-    expect(plan[0].timeoutMs).toBe(DEFAULT_REPLAY_TIMEOUT_MS + 3000);
-    expect(plan[1].timeoutMs).toBe(7000);
+    expect(plan[0].timeoutMs).toBe(DEFAULT_REPLAY_TIMEOUT_MS);
+    expect(plan[1].timeoutMs).toBe(5000);
     expect(delayOf({ kind: 'delay' })).toBe(0);
     expect(delayOf({ kind: 'dom-quiet', delayMs: 100 })).toBe(0);
+  });
+});
+
+describe('ページ側: 指定した時間の待機と上限時間', () => {
+  const css = (selector: string) => ({ language: 'css' as const, selector, source: 'recorded' as const, scope: 'document' as const, recordedMatchCount: 1, stability: 'unverified' as const });
+  const act = (over: Partial<ResolvedReplayAction>): ResolvedReplayAction => ({ stepId: 'stp_1', seq: 1, index: 0, kind: 'click', stepKind: 'click', label: '', selectors: [css('#go')], frame: [], frameUrl: 'http://x/', shadowPath: [], wait: { kind: 'none' }, onFail: 'stop', timeoutMs: 150, ...over });
+  it('上限時間を過ぎてから現れた要素は、待つ時間が長くても操作しない', async () => {
+    setTimeout(() => { document.body.innerHTML = '<button id="go">go</button>'; }, 400);
+    const r = await executeAction(act({ wait: { kind: 'delay', delayMs: 1000 } }), { doc: document, win: window });
+    expect(r.status).toBe('failed');
+  });
+  it('要素があれば操作し、上限時間より長い指定の時間を待ってから ok を返す', async () => {
+    document.body.innerHTML = '<button id="go">go</button>';
+    let clicked = 0;
+    document.getElementById('go')!.addEventListener('click', () => { clicked++; });
+    const t0 = Date.now();
+    const r = await executeAction(act({ wait: { kind: 'delay', delayMs: 400 } }), { doc: document, win: window });
+    expect(r.status).toBe('ok');
+    expect(clicked).toBe(1);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(390);
+    expect(r.waitOutcome).toMatchObject({ kind: 'delay', status: 'observed' });
   });
 });
 

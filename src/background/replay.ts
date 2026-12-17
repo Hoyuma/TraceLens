@@ -502,7 +502,9 @@ async function execStep(r: ActiveReplay, a: ReplayAction, ctx: ExecCtx): Promise
     const msg: ToReplayMsg = { t: 'replay:run', runId: r.runId, attemptId, action: { ...action, timeoutMs: remaining } };
     let failedSend = false;
     let sendError = '';
-    const reply = await race(withTimeout((chrome.tabs.sendMessage(r.tabId, msg, sendTarget(f)) as Promise<ReplayRunReply | undefined>).catch((e) => { failedSend = true; sendError = String((e as Error)?.message || e); return undefined; }), remaining + REPLY_GRACE_MS + 1500), ctx);
+    // 指定時間の待機（delay）は、対象要素を探す上限時間（timeoutMs）には足さず、応答を待つ時間にだけ足す
+    // （上限時間を延ばすと、遅れて現れた要素まで操作してしまうため）。ページ側は操作の後に、上限時間とは別にこの時間を待つ
+    const reply = await race(withTimeout((chrome.tabs.sendMessage(r.tabId, msg, sendTarget(f)) as Promise<ReplayRunReply | undefined>).catch((e) => { failedSend = true; sendError = String((e as Error)?.message || e); return undefined; }), remaining + delayOf(action.wait) + REPLY_GRACE_MS + 1500), ctx);
     // 文書の切り替わりは documentId で判断する（フレーム内の読み込みでタブの状態が変わっても、トップの文書が同じなら切り替わりではない）
     const ch = documentChanged(before, await currentDocIds(r.tabId, f.frameId), (await currentEpoch()) !== epoch);
     if (reply === 'timeout') ctx.diag.add('操作の応答が上限時間内に届かなかった');

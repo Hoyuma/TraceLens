@@ -112,7 +112,7 @@ tests/e2e/       実ブラウザ検証（Playwright）
 | `selector` | 人が指定したセレクター（`language`: css / xpath）。記録された候補より先に試す。安定性は未検証 |
 | `wait` | 操作後の待機条件（WaitCondition）。未指定は既定（DOM 変化の 400ms の静止。上限 2.5 秒） |
 | `onFail` | `stop`（既定）/ `continue` |
-| `timeoutMs` | 1 手順の上限時間（既定 10 秒）。待機条件が `delay` のときは、待つ時間を足した長さを上限にする |
+| `timeoutMs` | 1 手順の上限時間（既定 10 秒）。対象要素を探す時間と待機条件の観測に使う。待機条件が `delay` の時間はこれに含めず、別に待つ（上限時間を延ばすと、遅れて現れた要素まで操作してしまうため） |
 | `pauseBefore` | (追加) 停止位置。再生がこの手順の前まで来たら、実行せずに一時停止する（`ActiveReplayWait` の `breakpoint`）。再生の先頭の手順では止めない |
 
 WaitCondition: `kind` = `none` / `element-present` / `element-absent`（`value` は CSS セレクター）/ `text-present`（`value` を含む文字列。`isRegex` で正規表現）/ `url-matches`（URL が `value` を含む。`isRegex` で正規表現）/ `dom-quiet`（`quietMs`）/ `element-enabled`（追加。`value` の CSS セレクターに一致する要素のうち、`:disabled` でも `aria-disabled="true"`（祖先を含む）でもないものが 1 つ以上ある）/ `delay`（追加。`delayMs` だけ待つ。画面の状態は確かめず、結果の `waitOutcome.detail` にそう書く。人が数値を入力したときだけ使う）。記録時の操作間隔（時刻差）は待機時間に使いません。DOM 変化の静止は画面変化の観測であり、業務処理の完了ではありません。

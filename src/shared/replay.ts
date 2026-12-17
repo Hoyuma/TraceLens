@@ -254,20 +254,12 @@ export function buildReplayPlan(scenario: Pick<Scenario, 'id' | 'urlRewrites'>, 
   };
   return list.map((s, index) => {
     used.rule = undefined;
-    const a = withDelayTime(actionFor(s, index));
+    const a = actionFor(s, index);
     const rule = used.rule as UrlRewrite | undefined; // actionFor の中で設定される
     if (!rule) return a;
     const n = `${URL_REWRITE_NOTE}（${rule.from} → ${rule.to}）`;
     return { ...a, note: a.note ? `${a.note} / ${n}` : n };
   });
-}
-
-/**
- * 指定時間の待機（delay）は、上限時間とは別に数える（上限時間を待機の時間で使い切らないように、待つ時間を足す）。
- */
-export function withDelayTime(a: ReplayAction): ReplayAction {
-  const d = delayOf(a.wait);
-  return d ? { ...a, timeoutMs: a.timeoutMs + d } : a;
 }
 
 /** delay の待つ時間（ms）。delay でない・値が不正なら 0 */
