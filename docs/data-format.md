@@ -193,6 +193,7 @@ tracelens-export/
   implementation-request.md   実装担当AIに渡す依頼文のひな型
   manifest.json               schemaVersion、出力日時、成果物一覧、除外した手順番号
   steps.json                  構造化された操作記録
+  screens.md / screens.json   画面ごとのまとめ（入力欄・選択肢・ボタン・表の列・見出し。出力した DOM から作る）
   screenshots/step-NNNN-<stepId>.1-press.png   押下時の画面（どこを操作したかはこれを見る）
   screenshots/step-NNNN-<stepId>.2-after.png   操作後の画面
   screenshots/step-NNNN-<stepId>.png           それ以外の画面（記録開始・読み込み後・手動保存・記録終了）
@@ -235,6 +236,20 @@ tracelens-export/
 Markdown: `scenario.md` はグループの深さに応じた見出し（`###` から。5 段目以降はパスを並べる）と、手順ごとの由来・再生設定・再生で観測した結果を出します。`input-mapping.md` に「シナリオ変数」の表、`README.md` に「再生設定と再生結果」を加えました。`implementation-request.md` の方針は変えていません。
 
 これらはすべて置換を適用したデータモデルから生成します。置換前の値・置換ルールの元の値（正規表現のパターンを含む）・変数の実行時の値・secret の既定値は出力しません。
+
+### 画面ごとのまとめ（`screens.md` / `screens.json`。追加）
+
+出力した DOM（置換・除外を済ませたもの）を解析して、画面ごとに一覧にします。フォームの現在値（`form-state.json`）は使いません。
+
+- **画面の分け方**: DOM の文書の URL（origin + path。クエリと `#` 以降は外す）と題名（トップの文書は記録時の `title`。フレームの DOM は空）の組。並びは最初に観測した手順の順。
+- `screens[]`: `url` `title` `headings`（h1〜h3、12 件まで）`steps[]`（`seq` `stepId` `domPath` `truncated`）`controls[]` `buttons[]` `tables[]`。
+- `controls[]`: `kind`（`input` / `select` / `textarea` / `radio-group` / `checkbox`）`type` `name` `id` `labelCandidates`（label[for]・囲む label・aria-label・aria-labelledby・表の列見出し・placeholder・title の順の候補）`required` `observedDisabled`（観測したいずれかの時点で無効だった）`readOnly` `maxLength` `options`（select と radio-group。記録中に観測した選択肢の和。300 件で打ち切り、`optionsTruncated`）`maxCount`（1 つの DOM に同じ欄が並んだ最大数。明細行など）`seenInSteps`。`type="hidden"` は含めません。ラジオは `name` ごとに 1 つにまとめます。
+- `buttons[]`: `button`、`[role=button]`、`input[type=submit|button|reset|image]` の文字（`text`）・`id`・`name`・`type`。
+- `tables[]`: 見出しの行（`thead` の行、なければ `th` を含む最初の行）の列名 `columns`、`caption`、観測した本体の行の最大数 `maxBodyRows`。
+- 直列化した open Shadow DOM（`<template shadowrootmode="open">` の中身。入れ子を含む）も調べます。label[for] と aria-labelledby の対応は、同じ Shadow DOM の中で引きます。
+- **入力欄の値は含めません。** 選択肢とボタンの文字は DOM にあるものです。選択肢の重複は、空白を整理し長さを打ち切った後の形で判定します。
+- ラベルは簡易推定の候補です（Accessible Name の計算ではない）。選択肢・行数・無効の状態は記録中に観測したもので、すべてとは限りません。
+- `status`: `created` / `unavailable`（HTML を解析できない環境など。`reason` に理由。空の一覧を成功として出さない）。
 
 ### 置換ルールの正規表現 (v2)
 
