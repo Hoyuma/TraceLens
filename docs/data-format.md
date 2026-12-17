@@ -183,13 +183,16 @@ ReplayRun（`replayRuns` ストア）:
 
 ```
 tracelens-export/
+  index.html                  人がブラウザで見返すためのページ（手順ごとに押下時・操作後の画面を並べる）
   README.md                   調査概要、環境、ファイル構成、制限、取得できなかった情報
   scenario.md                 操作順、意図、分岐、繰り返し、成功条件
   input-mapping.md            変数、入力元、登録先、変換ルール
   implementation-request.md   実装担当AIに渡す依頼文のひな型
   manifest.json               schemaVersion、出力日時、成果物一覧、除外した手順番号
   steps.json                  構造化された操作記録
-  screenshots/step-NNNN-<stepId>.png
+  screenshots/step-NNNN-<stepId>.1-press.png   押下時の画面（どこを操作したかはこれを見る）
+  screenshots/step-NNNN-<stepId>.2-after.png   操作後の画面
+  screenshots/step-NNNN-<stepId>.png           それ以外の画面（記録開始・読み込み後・手動保存・記録終了）
   dom/step-NNNN-<stepId>.html
   dom/step-NNNN-<stepId>.form-state.json
   elements/step-NNNN-<stepId>.json
@@ -199,13 +202,15 @@ tracelens-export/
 - 除外した手順・成果物はファイルを出力せず、`steps.json` 側の `path` は `null`、`status` は `excluded-from-export` になります。出力時に参照切れを検査し、壊れた参照があれば出力を中止します。
 - 値の置換はデータモデルに一度だけ適用し、Markdown・JSON・DOM はすべて置換済みデータから生成します。ID・時刻・種別などの構造項目は置換しません。
 - 画像は必ず再エンコードした結果だけを出力します（塗りつぶしは画素に焼き込み）。保存済みの原本は ZIP に入りません。
+- 取得時に対象要素の位置を確認できた画像には、要素の外側に橙色の枠と手順番号を描きます（元の画面にはないもの。`artifacts.*.targetMarker.drawn` で区別）。
+- 隠し項目（`input[type=hidden]`・`meta`）のうちトークンらしいものは値を出さず、`data-tracelens-redacted="token"` の印を付けます（`form-state.json` では `redacted: true`）。以前の記録から出力時に取り除いた件数は `manifest.json` の `redaction.hiddenTokenValuesRemovedAtExport` です。
 - DOM の `data-tracelens-ref="n"` 属性は、`form-state.json` の `ref` に対応します（HTML 文字列に残らない現在値・選択状態）。
 - Markdown はテンプレート生成です。未記入は「（未記入）」、未確認は「未確認」とそのまま出力し、推測で補いません。
 - 手順は表示・再生順（`order`）で並べます。ファイル名の `NNNN` と手順番号は元の `seq` のままです。
 
 ### v2 で追加した出力項目
 
-- `steps[].artifacts.pressScreenshot`（押下時の画面。`path` は `screenshots/step-NNNN-<stepId>.press.png`、`pressAt` `captureStartedAt` `capturedAt` `notes` `viewport` `targetRectAtCapture` など。対象外・未取得は `path: null` と理由）。`steps[].time.pressAt` `pressScreenshotCapturedAt`。
+- `steps[].artifacts.pressScreenshot`（押下時の画面。`path` は `screenshots/step-NNNN-<stepId>.1-press.png`（2026-12-17 より前の出力は `.press.png`）、`pressAt` `captureStartedAt` `capturedAt` `notes` `viewport` `targetRectAtCapture` など。対象外・未取得は `path: null` と理由）。`steps[].time.pressAt` `pressScreenshotCapturedAt`。
 - `steps[].artifacts.dom.boxViewport` と、DOM の要素の `data-tracelens-box="x,y,w,h"`（DOM の取得時点の位置。トップのビューポート基準, CSS px。画像の取得時刻とは別。クロスオリジンのフレーム内の文書には付けない）。
 - `replayUrlRewrites[]`（再生時の URL の置き換えの規則 `from` `to` `enabled`。記録した URL は書き換えていない）。
 

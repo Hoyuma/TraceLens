@@ -85,11 +85,49 @@ export function fillRegion(img: RGBAImage, rect: Rect): void {
   for (let y = rect.y; y < rect.y + rect.height; y++) for (let x = rect.x; x < rect.x + rect.width; x++) { const i = (y * width + x) * 4; data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = 255; }
 }
 
+/** 操作した場所の印: 取得時に確認できた対象要素の位置（CSS px, ビューポート基準）と手順番号 */
+export interface ImageMarker { targetRect: Rect; viewport: { width: number; height: number }; label: string }
+
+const MARK = [226, 87, 43] as const; // レビュー画面の枠と同じ色
+const WHITE = [255, 255, 255] as const;
+/** 3×5 の数字（行ごとのビット）。画像に依存しない純粋な描画にするため、フォントは使わない */
+const DIGITS: Record<string, readonly number[]> = {
+  0: [7, 5, 5, 5, 7], 1: [2, 6, 2, 2, 7], 2: [7, 1, 7, 4, 7], 3: [7, 1, 7, 1, 7], 4: [5, 5, 7, 1, 1],
+  5: [7, 4, 7, 1, 7], 6: [7, 4, 7, 5, 7], 7: [7, 1, 1, 1, 1], 8: [7, 5, 7, 5, 7], 9: [7, 5, 7, 1, 7],
+};
+
+function paint(img: RGBAImage, x0: number, y0: number, w: number, h: number, c: readonly [number, number, number]): void {
+  for (let y = Math.max(0, y0); y < Math.min(img.height, y0 + h); y++) for (let x = Math.max(0, x0); x < Math.min(img.width, x0 + w); x++) {
+    const i = (y * img.width + x) * 4; img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
+  }
+}
+
+/** 対象の矩形の外側に枠と手順番号を描く（対象の中の画素は変えない。番号は上に余白がなければ下に置く） */
+export function drawMarker(img: RGBAImage, rect: Rect, label: string): void {
+  const x0 = Math.floor(rect.x), y0 = Math.floor(rect.y), x1 = Math.ceil(rect.x + rect.width), y1 = Math.ceil(rect.y + rect.height);
+  const ring = (from: number, to: number, c: readonly [number, number, number]) => {
+    const t = to - from, w = x1 - x0 + to * 2, h = y1 - y0 + from * 2;
+    paint(img, x0 - to, y0 - to, w, t, c); paint(img, x0 - to, y1 + from, w, t, c);
+    paint(img, x0 - to, y0 - from, t, h, c); paint(img, x1 + from, y0 - from, t, h, c);
+  };
+  ring(4, 6, WHITE); ring(1, 4, MARK);
+  const digits = [...label].filter((d) => DIGITS[d]);
+  if (!digits.length) return;
+  const k = 3, w = digits.length * 4 * k + k, h = 7 * k;
+  const bx = Math.max(0, Math.min(x0 - 4, img.width - w));
+  const above = y0 - 6 - h;
+  const below = y1 + 6;
+  if (above < 0 && below + h > img.height) return; // 番号を置く余白がない（番号はファイル名にもある）
+  const by = above >= 0 ? above : below;
+  paint(img, bx, by, w, h, MARK);
+  digits.forEach((d, n) => DIGITS[d].forEach((bits, r) => { for (let c = 0; c < 3; c++) if (bits & (4 >> c)) paint(img, bx + k + (n * 4 + c) * k, by + k + r * k, k, k, WHITE); }));
+}
+
 /**
- * 切り抜き → マスク適用。出力は切り抜き範囲の画素だけから作る（範囲外の画素は出力に入らない）。
+ * 切り抜き → 操作位置の印 → マスク適用。印はマスクより先に描く（塗りつぶした範囲に印を重ねない）。出力は切り抜き範囲の画素だけから作る（範囲外の画素は出力に入らない）。
  * マスクは原本座標で渡し、ここで切り抜き後の座標へ変換する（範囲外のマスクは無視）。
  */
-export function composeEdited(src: RGBAImage, masks: ImageMask[], cropIn?: Rect | null): RGBAImage {
+export function composeEdited(src: RGBAImage, masks: ImageMask[], cropIn?: Rect | null, marker?: ImageMarker | null): RGBAImage {
   const crop = normalizeCrop(cropIn, src.width, src.height);
   let out: RGBAImage;
   if (crop) {
@@ -100,6 +138,10 @@ export function composeEdited(src: RGBAImage, masks: ImageMask[], cropIn?: Rect 
     }
     out = { data, width: crop.width, height: crop.height };
   } else out = { data: new Uint8ClampedArray(src.data), width: src.width, height: src.height };
+  if (marker) {
+    const r = targetRectInImage(marker.targetRect, marker.viewport, { width: src.width, height: src.height }, crop);
+    if (r) drawMarker(out, r, marker.label);
+  }
   for (const m of masks) {
     const r = toCropSpace(m, crop);
     if (!r) continue;
@@ -158,14 +200,14 @@ export function readPngSize(bytes: Uint8Array): { width: number; height: number 
   return { width: dv.getUint32(16), height: dv.getUint32(20) };
 }
 
-export async function renderMasked(blob: Blob, masks: ImageMask[], crop?: Rect | null): Promise<Uint8Array> {
+export async function renderMasked(blob: Blob, masks: ImageMask[], crop?: Rect | null, marker?: ImageMarker | null): Promise<Uint8Array> {
   const bmp = await createImageBitmap(blob);
   const canvas = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = canvas.getContext('2d')!;
   ctx.drawImage(bmp, 0, 0);
   const src = ctx.getImageData(0, 0, bmp.width, bmp.height);
   bmp.close();
-  const edited = composeEdited({ data: src.data, width: src.width, height: src.height }, masks, crop);
+  const edited = composeEdited({ data: src.data, width: src.width, height: src.height }, masks, crop, marker);
   const outCanvas = new OffscreenCanvas(edited.width, edited.height);
   outCanvas.getContext('2d')!.putImageData(new ImageData(edited.data as Uint8ClampedArray<ArrayBuffer>, edited.width, edited.height), 0, 0);
   const out = await outCanvas.convertToBlob({ type: 'image/png' });

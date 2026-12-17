@@ -5,9 +5,11 @@
 //  - 画像は必ず renderImage を通した再エンコード結果だけを使い、原本の Blob を ZIP に入れない
 //  - 除外した成果物への参照は残さない（validateReferences で検査）
 //  - 未記入・未確認は推測で補わず、そのまま明示する
-import { maskKindOf, metaForCrop, readPngSize } from '../ui/image';
+import { maskKindOf, metaForCrop, readPngSize, type ImageMarker } from '../ui/image';
+import { indexHtml } from './exportHtml';
+import { isTokenField, redactTokensInHtml } from './sensitive';
 import { zipSync, strToU8 } from 'fflate';
-import { KIND_LABEL, ORIGIN_LABEL, PHASE_LABEL, SCHEMA_VERSION, type Artifact, type Condition, type ImageMask, type Project, type Rect, type ReplacementRule, type Scenario, type ScenarioVariable, type Step, type StepGroup } from './types';
+import { KIND_LABEL, ORIGIN_LABEL, PHASE_LABEL, SCHEMA_VERSION, type Artifact, type Condition, type FormStateEntry, type ImageMask, type Project, type Rect, type ReplacementRule, type Scenario, type ScenarioVariable, type Step, type StepGroup } from './types';
 import { stepSummary, targetLabel, valueLabel, waitLabel } from './describe';
 import { effectiveOrder, orderedSteps } from './steps';
 import { groupPath, groupPathNames } from './groups';
@@ -22,7 +24,7 @@ export interface ExportInput {
   rules: ReplacementRule[];
   exportedAt: string;
   toolVersion: string;
-  renderImage: (blob: Blob, masks: ImageMask[], crop?: Rect | null) => Promise<Uint8Array>;
+  renderImage: (blob: Blob, masks: ImageMask[], crop?: Rect | null, marker?: ImageMarker | null) => Promise<Uint8Array>;
   /** 直近の再生結果（任意）。「再生で観測した結果」として出力し、成功を断定しない。変数の値は出力しない。 */
   replayRun?: ReplayRun | null;
 }
@@ -208,7 +210,31 @@ export const stepBase = (s: Pick<Step, 'seq' | 'id'>) => `step-${pad(s.seq)}-${s
 const or = (s: string | undefined | null) => (s && s.trim() ? s.trim() : UNSET);
 const md = (s: string) => s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
 
-export async function buildExport(input: ExportInput): Promise<ExportResult> {
+/** 保存済みの記録に残っているトークン（隠し項目・meta）を、出力用のデータから取り除く。元のデータは変えない */
+function dropTokens(input: ExportInput): { input: ExportInput; count: number } {
+  let count = 0;
+  const html = (s: string) => { const r = redactTokensInHtml(s); count += r.count; return r.html; };
+  const entry = (f: FormStateEntry): FormStateEntry => {
+    if (f.redacted || !isTokenField(f)) return f;
+    const { value: _v, ...rest } = f;
+    return { ...rest, redacted: true };
+  };
+  const artifacts = input.artifacts.map((a) => (a.type === 'dom' ? { ...a, ...(a.html !== undefined ? { html: html(a.html) } : {}), ...(a.formState ? { formState: a.formState.map(entry) } : {}) } : a));
+  const steps = input.steps.map((s) => (s.target?.surroundingHtml ? { ...s, target: { ...s.target, surroundingHtml: redactTokensInHtml(s.target.surroundingHtml).html } } : s));
+  return { input: { ...input, steps, artifacts }, count };
+}
+
+/** 画像に描く操作位置の印。取得時に位置を確認できた場合だけ（原則 12） */
+function markerFor(step: Step, a: Artifact, confirmed: { targetRectAtCapture: Rect | null; viewport: unknown }): ImageMarker | null {
+  const tr = a.meta?.targetRectAtCapture, vp = a.meta?.viewport;
+  return tr && vp && confirmed.targetRectAtCapture && confirmed.viewport ? { targetRect: tr, viewport: vp, label: String(step.seq) } : null;
+}
+const markerInfo = (m: ImageMarker | null) => (m
+  ? { drawn: true, note: '取得時に位置を確認できた対象要素の外側に、橙色の枠と手順番号を描いた（元の画面にはない）' }
+  : { drawn: false, note: '対象要素の位置を確認できない（または対象要素がない）ため、枠を描いていない' });
+
+export async function buildExport(source: ExportInput): Promise<ExportResult> {
+  const { input, count: tokenTotal } = dropTokens(source);
   const warnings: string[] = [];
   const files: ExportFile[] = [];
   const allSorted = [...input.steps].sort((a, b) => a.seq - b.seq);
@@ -265,12 +291,13 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
         maskTotal += masks.length - blurCount;
         blurTotal += blurCount;
         const crop = shot.crop ?? null;
-        const bytes = await input.renderImage(shot.blob, masks, crop); // 原本ではなく再エンコード結果のみを使う
         // 切り抜き後は viewport・対象位置を切り抜き後の画像に合わせる（対応を確認できなければ出力しない）
         const cm = metaForCrop(shot.meta, crop, shot.cropSourceSize);
+        const marker = markerFor(step, shot, cm);
+        const bytes = await input.renderImage(shot.blob, masks, crop, marker); // 原本ではなく再エンコード結果のみを使う
         const imageSize = readPngSize(bytes);
         if (crop) cropTotal++;
-        refs.screenshot = `screenshots/${base}.png`;
+        refs.screenshot = `screenshots/${base}${shot.phase === 'after-operation' ? '.2-after' : ''}.png`;
         files.push({ path: refs.screenshot, bytes });
         shotInfo = {
           path: refs.screenshot, status: 'captured', capturedAt: shot.capturedAt, phase: shot.phase, phaseLabel: PHASE_LABEL[shot.phase],
@@ -283,6 +310,7 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
           viewport: cm.viewport,
           targetRectAtCapture: cm.targetRectAtCapture,
           targetRectNote: cm.targetRectAtCapture ? '取得直前に再計測した対象要素の位置（CSS px, ビューポート基準）' : cm.targetRectNote ?? '対象要素との位置対応は未確認',
+          targetMarker: markerInfo(marker),
         };
       }
     }
@@ -311,16 +339,18 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
         maskTotal += masks.length - blurCount;
         blurTotal += blurCount;
         const crop = pa.crop ?? null;
-        const bytes = await input.renderImage(pa.blob, masks, crop); // 原本ではなく再エンコード結果のみを使う
         const cm = metaForCrop(pa.meta, crop, pa.cropSourceSize);
+        const marker = markerFor(step, pa, cm);
+        const bytes = await input.renderImage(pa.blob, masks, crop, marker); // 原本ではなく再エンコード結果のみを使う
         if (crop) cropTotal++;
-        refs.pressScreenshot = `screenshots/${base}.press.png`;
+        refs.pressScreenshot = `screenshots/${base}.1-press.png`;
         files.push({ path: refs.pressScreenshot, bytes });
         pressInfo = {
           path: refs.pressScreenshot, status: 'captured', ...times, phase: pa.phase, phaseLabel: PHASE_LABEL[pa.phase],
           maskedRegionCount: masks.length - blurCount, blurredRegionCount: blurCount, cropped: !!crop, imageSize: readPngSize(bytes), imageEditNote: cm.cropNote,
           notes: replaceDeep(ps.notes ?? [], rules), viewport: cm.viewport, targetRectAtCapture: cm.targetRectAtCapture,
           targetRectNote: cm.targetRectAtCapture ? '押下時に測り、取得の完了後に測り直して一致を確認した対象要素の位置（CSS px, ビューポート基準）' : cm.targetRectNote ?? '対象要素との位置対応は未確認',
+          targetMarker: markerInfo(marker),
           note: PRESS_NOTE,
         };
       }
@@ -396,7 +426,7 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
       : { status: b.status, path: null, basis: b.basis, reasonCode: b.reasonCode ?? null, reason: b.reason ?? null, note: BEFORE_NOTE };
   });
 
-  const ctx: MdCtx = { project, scenario, steps, records: stepRecords, excludedSeqs: excluded.map((s) => s.seq), exportedAt: input.exportedAt, toolVersion: input.toolVersion, ruleCount: expanded.appliedRuleCount, maskTotal, blurTotal, cropTotal, groupName, groups, variables, run, runResult };
+  const ctx: MdCtx = { project, scenario, steps, records: stepRecords, excludedSeqs: excluded.map((s) => s.seq), exportedAt: input.exportedAt, toolVersion: input.toolVersion, ruleCount: expanded.appliedRuleCount, tokenTotal, maskTotal, blurTotal, cropTotal, groupName, groups, variables, run, runResult };
   const runJson = run ? {
     id: run.id, startedAt: run.startedAt, endedAt: run.endedAt ?? null, status: run.status, statusLabel: RUN_STATUS_LABEL[run.status], reason: run.reason ?? null, mode: run.mode,
     planStepIds: run.planStepIds,
@@ -418,6 +448,7 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
   files.push({ path: 'input-mapping.md', text: inputMappingMd(ctx) });
   files.push({ path: 'implementation-request.md', text: implementationRequestMd(ctx) });
   files.push({ path: 'README.md', text: readmeMd(ctx) });
+  files.push({ path: 'index.html', text: indexHtml({ project, scenario, records: stepRecords, exportedAt: input.exportedAt }) });
 
   const listed = files.map((f) => ({ path: f.path, bytes: f.bytes ? f.bytes.length : strToU8(f.text!).length })).sort((a, b) => a.path.localeCompare(b.path));
   files.push({
@@ -425,9 +456,9 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
     text: JSON.stringify({
       schemaVersion: SCHEMA_VERSION, tool: 'TraceLens', toolVersion: input.toolVersion, exportedAt: input.exportedAt,
       project: { id: project.id, name: project.name }, scenario: { id: scenario.id, name: scenario.name },
-      counts: { exportedSteps: steps.length, excludedSteps: excluded.length, screenshots: files.filter((f) => f.path.startsWith('screenshots/')).length, domSnapshots: files.filter((f) => f.path.endsWith('.html')).length, elements: files.filter((f) => f.path.startsWith('elements/')).length },
+      counts: { exportedSteps: steps.length, excludedSteps: excluded.length, screenshots: files.filter((f) => f.path.startsWith('screenshots/')).length, domSnapshots: files.filter((f) => f.path.startsWith('dom/') && f.path.endsWith('.html')).length, elements: files.filter((f) => f.path.startsWith('elements/')).length },
       excludedStepSeqs: excluded.map((s) => s.seq),
-      redaction: { valueReplacementRulesApplied: rules.length, maskedImageRegions: maskTotal, blurredImageRegions: blurTotal, croppedImages: cropTotal, note: '置換前の値・編集前の原画像・切り抜きで除いた領域はこのZIPに含めていない。画像内の文字は自動では検出していない（人間が目視で確認し、必要な箇所を塗りつぶし・ぼかし・切り抜きしている前提）。' },
+      redaction: { valueReplacementRulesApplied: rules.length, hiddenTokenValuesRemovedAtExport: tokenTotal, maskedImageRegions: maskTotal, blurredImageRegions: blurTotal, croppedImages: cropTotal, note: '置換前の値・編集前の原画像・切り抜きで除いた領域はこのZIPに含めていない。画像内の文字は自動では検出していない（人間が目視で確認し、必要な箇所を塗りつぶし・ぼかし・切り抜きしている前提）。' },
       steps: manifestSteps, files: [...listed, { path: 'manifest.json', bytes: null }],
     }, null, 2),
   });
@@ -442,7 +473,7 @@ export async function buildExport(input: ExportInput): Promise<ExportResult> {
 export function validateReferences(files: ExportFile[]): string[] {
   const paths = new Set(files.map((f) => f.path));
   const broken = new Set<string>();
-  const re = /(?:screenshots|dom|elements)\/step-[0-9]{4}-[A-Za-z0-9_]+(?:\.form-state|\.press)?\.(?:png|html|json)/g;
+  const re = /(?:screenshots|dom|elements)\/step-[0-9]{4}-[A-Za-z0-9_]+(?:\.form-state|\.press|\.1-press|\.2-after)?\.(?:png|html|json)/g;
   for (const f of files) {
     if (!f.text || f.path.startsWith('dom/') && f.path.endsWith('.html')) continue;
     for (const m of f.text.match(re) ?? []) if (!paths.has(m)) broken.add(`${f.path} -> ${m}`);
@@ -475,7 +506,7 @@ export function zipExport(result: ExportResult): Uint8Array {
 }
 
 // ---- Markdown テンプレート ----------------------------------------------------
-interface MdCtx { project: Project; scenario: Scenario; steps: Step[]; records: Record<string, any>[]; excludedSeqs: number[]; exportedAt: string; toolVersion: string; ruleCount: number; maskTotal: number; blurTotal?: number; cropTotal?: number; groupName: Map<string, string>; groups: StepGroup[]; variables: ScenarioVariable[]; run: ReplayRun | null; runResult: Map<string, ReplayStepResult> }
+interface MdCtx { project: Project; scenario: Scenario; steps: Step[]; records: Record<string, any>[]; excludedSeqs: number[]; exportedAt: string; toolVersion: string; ruleCount: number; tokenTotal: number; maskTotal: number; blurTotal?: number; cropTotal?: number; groupName: Map<string, string>; groups: StepGroup[]; variables: ScenarioVariable[]; run: ReplayRun | null; runResult: Map<string, ReplayStepResult> }
 
 /** 手順の再生設定の行（設定がなければ空配列） */
 function replayLines(st: Step): string[] {
@@ -573,11 +604,11 @@ function scenarioMd(c: MdCtx): string {
     L.push('- 観測した画面変化（完了判定ではない）:', ...(o.length ? o : ['  - （観測なし）']));
     L.push(`- 人間が完了を確認した時刻: ${st.humanConfirmedAt ?? '（未確認）'}`);
     const sh = rec.artifacts.screenshot, dm = rec.artifacts.dom;
+    const pr = rec.artifacts.pressScreenshot;
+    if (pr) L.push(`- 押下時の画面（操作した場所はこれを見る）: ${pr.path ? `\`${pr.path}\`（押下 ${pr.pressAt}、取得の開始 ${pr.captureStartedAt}、完了 ${pr.capturedAt}。押下の直後に取得を始めた画像${(pr.notes ?? []).length ? `。注意: ${md((pr.notes as string[]).join(' / '))}` : ''}）` : `なし（${pr.status}: ${pr.reason ?? '理由不明'}）`}`);
     L.push(`- 画面: ${sh.path ? `\`${sh.path}\`（${sh.phaseLabel}、取得時刻 ${sh.capturedAt}${sh.timingNote ? `。注意: ${sh.timingNote}` : ''}）` : `なし（${sh.status}: ${sh.reason ?? '理由不明'}）`}`);
     L.push(`- DOM: ${dm.path ? `\`${dm.path}\` / フォーム状態 \`${dm.formStatePath}\`（${dm.phaseLabel}、取得時刻 ${dm.capturedAt}）` : `なし（${dm.status}: ${dm.reason ?? '理由不明'}）`}`);
     if (sh.capture && sh.capture.method !== 'visible') L.push(`- 画面の取得方法: ${sh.capture.method === 'full-page' ? `ページ全体（スクロールして取得した ${sh.capture.frameCount ?? '?'} 枚の合成）` : '要素単位（表示領域から切り出し）'}${sh.capture.partial ? `。途中まで: ${md(sh.capture.partialReason ?? '')}` : ''}`, ...(sh.capture.notes ?? []).map((n: string) => `  - ${md(n)}`));
-    const pr = rec.artifacts.pressScreenshot;
-    if (pr) L.push(`- 押下時の画面: ${pr.path ? `\`${pr.path}\`（押下 ${pr.pressAt}、取得の開始 ${pr.captureStartedAt}、完了 ${pr.capturedAt}。押下の直後に取得を始めた画像${(pr.notes ?? []).length ? `。注意: ${md((pr.notes as string[]).join(' / '))}` : ''}）` : `なし（${pr.status}: ${pr.reason ?? '理由不明'}）`}`);
     if (rec.beforeScreenshot) L.push(`- 操作前の画面（直前の観測時点の画面を参照）: ${rec.beforeScreenshot.path ? `\`${rec.beforeScreenshot.path}\`（参照先の画像の取得時刻 ${rec.beforeScreenshot.referencedImageCapturedAt}。操作直前に取得した画像ではない）` : `なし（${rec.beforeScreenshot.reason ?? '理由不明'}）`}`);
     if (st.limitations.length) L.push('- 取得上の制限:', ...st.limitations.map((x) => `  - ${md(x.message)}`));
     L.push(...originLine(st), ...replayLines(st), ...replayResultLine(c, st));
@@ -639,7 +670,7 @@ function implementationRequestMd(c: MdCtx): string {
 - \`steps.json\` — 構造化された操作記録（ステップIDで他ファイルと対応）
 - \`elements/\` — 操作対象要素の詳細とセレクター候補（記録時点の一致件数つき）
 - \`dom/\` — 操作時点の画面構造とフォーム状態
-- \`screenshots/\` — レビュー済みの画面画像
+- \`screenshots/\` — レビュー済みの画面画像。**どこを操作したかは \`.1-press.png\`（押下時）を先に見る。** \`.2-after.png\`（操作後）は遷移後の画面のことがある。橙色の枠は操作した要素
 - \`README.md\` — 調査概要・環境・制限
 
 ## 実装方針（必ず守ること）
@@ -675,17 +706,20 @@ function readmeMd(c: MdCtx): string {
   }
   L.push('', '## ファイル構成', '',
     '| パス | 内容 |', '|---|---|',
+    '| `index.html` | 人がブラウザで見返すためのページ。手順ごとに押下時と操作後の画面を並べたもの |',
     '| `README.md` | このファイル。調査概要・環境・制限 |',
     '| `scenario.md` | 操作順、意図、分岐、繰り返し、成功条件 |',
     '| `input-mapping.md` | 変数、入力元、登録先、変換ルール |',
     '| `implementation-request.md` | 実装担当AIに渡す依頼文のひな型 |',
     '| `manifest.json` | schemaVersion、出力日時、成果物一覧 |',
     '| `steps.json` | 構造化された操作記録 |',
-    '| `screenshots/step-NNNN-<stepId>.press.png` | 押下時の画面（任意設定。ポインターを押した直後に取得を始めた画像。`steps.json` の `artifacts.pressScreenshot` に時刻と注記） |',
-    '| `screenshots/step-NNNN-<stepId>.png` | レビュー済みの画面（通常は表示領域のみ。手動取得では要素単位・ページ全体の合成画像を含むことがあり、`steps.json` の `artifacts.screenshot.capture` に方法を記す） |',
+    '| `screenshots/step-NNNN-<stepId>.1-press.png` | 押下時の画面。**どこを操作したかは、まずこれを見る**（任意設定。ポインターを押した直後に取得を始めた画像。`steps.json` の `artifacts.pressScreenshot` に時刻と注記） |',
+    '| `screenshots/step-NNNN-<stepId>.2-after.png` | 操作後の画面。操作の結果を見るためのもので、遷移後の画面のことがある |',
+    '| `screenshots/step-NNNN-<stepId>.png` | 操作後以外の画面（記録開始・読み込み後・手動保存など。通常は表示領域のみ。手動取得では要素単位・ページ全体の合成画像を含むことがあり、`steps.json` の `artifacts.screenshot.capture` に方法を記す） |',
     '| `dom/step-NNNN-<stepId>.html` | DOM スナップショット（script/style の中身は除去） |',
     '| `dom/step-NNNN-<stepId>.form-state.json` | HTMLに残らないフォームの現在値 |',
     '| `elements/step-NNNN-<stepId>.json` | 操作対象要素の詳細・セレクター候補 |', '',
+    '画像の橙色の枠と番号は、操作した要素の位置と手順番号。TraceLens が出力時に描いたもので、元の画面にはない。位置を確認できなかった画像には描いていない。', '',
     'すべてのファイルは共通のステップID（`stp_…`）で対応づけられる。', '',
     '## 時刻の扱い', '',
     '- `operationAt`: 操作（イベント）を観測した時刻',
@@ -700,6 +734,7 @@ function readmeMd(c: MdCtx): string {
     `- 画像の塗りつぶし: ${c.maskTotal} 箇所／ぼかし: ${c.blurTotal ?? 0} 箇所／切り抜き: ${c.cropTotal ?? 0} 枚（画像そのものに焼き込み済み。編集前の原画像・切り抜きで除いた領域は含めていない）`,
     '- **画像内の文字は自動では検出・処理していない。** 画像は人間が目視で確認する前提である。',
     '- パスワード等の機密欄の値は、記録時点から保存していない。',
+    `- 画面の隠し項目（input[type=hidden]・meta）のうち、名前か値の形がトークンらしいもの（CSRF トークンなど）は値を含めていない（出力時に取り除いた値: ${c.tokenTotal} 件。記録時に除いたものは数に含まない）。**推定による判定で、すべてを除けた保証はない。** URL やその他の属性に含まれるトークンは対象外。`,
     '- Cookie、認証ヘッダー、ブラウザストレージ、通信本文は収集していない。', '',
     '## 取得範囲と制限', '',
     '- 記録対象は、ユーザーが記録を開始した1つのタブのみ。新しいタブ・別ウィンドウへの記録継続は未対応（発生時は通知ステップとして記録）。',

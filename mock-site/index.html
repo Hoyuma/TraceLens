@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><title>模擬勤怠 - 工数入力</title><link rel="stylesheet" href="style.css"></head>
+<html lang="ja"><head><meta charset="utf-8"><title>模擬勤怠 - 工数入力</title><link rel="stylesheet" href="style.css"><meta name="_csrf" content="mock-csrf-meta-4f1c9b7e2a"><meta name="_csrf_header" content="X-CSRF-TOKEN"></head>
 <body>
 <header>
   <strong>模擬勤怠システム</strong>
@@ -9,6 +9,7 @@
   <help-tip></help-tip>
 </header>
 <main id="app"></main>
+<form id="guard" hidden><input type="hidden" name="_csrf" value="mock-csrf-input-8d27e0a651"><input type="hidden" name="screenId" value="MOCK-ENTRY"></form>
 <main style="padding-top:0"><iframe src="notice-frame.html" title="お知らせ"></iframe></main>
 <script src="app.js"></script>
 </body></html>
