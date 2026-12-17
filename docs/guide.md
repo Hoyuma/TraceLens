@@ -191,7 +191,7 @@
 
 画面に見えない隠し項目のうち、ログイン中の通信を守るトークンらしい値は出力しません。ただし推定による判定なので、ZIP の扱いには従来どおり注意してください。
 
-ZIP の中身は [data-format.md](data-format.md) を参照してください。`implementation-request.md` の【 】を記入し、ZIP と一緒に実装担当の AI に渡します。
+画面の入力欄・選択肢・ボタン・表の列は `screens.md` に画面ごとにまとめています（出力した DOM から作った一覧で、ラベルは候補、選択肢は記録中に観測したものです）。ZIP の中身は [data-format.md](data-format.md) を参照してください。`implementation-request.md` の【 】を記入し、ZIP と一緒に実装担当の AI に渡します。
 
 ## 8. 注意
 

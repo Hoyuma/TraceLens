@@ -624,8 +624,21 @@ try {
   await idx.screenshot({ path: resolve(out, 'export-index.png') });
   await idx.close();
 
+  // 画面ごとのまとめ: 出力した DOM（置換済み）から、入力欄・選択肢・ボタン・表の列を一覧にする
+  const scr = text('screens.md');
+  const scrJson = JSON.parse(text('screens.json'));
+  const entry = scrJson.screens.find((s) => s.controls.some((c) => c.id === 'workDate'));
+  const pjCtl = entry?.controls.find((c) => c.name === 'pj');
+  const domPaths = new Set(names.map((n) => n.replace('tracelens-export/', '')));
+  check('X18', 'screens.md / screens.json に、業務画面の入力欄（ラベル候補・観測した選択肢・明細の数）・ボタン・表の列が載り、置換前の値・パスワード・トークンを含まない',
+    scrJson.status === 'created' && !!entry && entry.controls.find((c) => c.id === 'workDate')?.labelCandidates.includes('対象日') && pjCtl?.labelCandidates.includes('PJ') && pjCtl.options.length > 1 && pjCtl.maxCount >= 1
+      && entry.buttons.some((b) => b.id === 'save') && entry.tables.some((tb) => tb.columns.slice(0, 3).join('|') === 'PJ|工程|工数(h)')
+      && entry.steps.every((x) => domPaths.has(x.domPath)) && scr.includes('ラベルは簡易推定の候補')
+      && ![PASSWORD, MEMO, '5000', 'mock-csrf-input', 'mock-csrf-meta'].some((v) => scr.includes(v) || text('screens.json').includes(v)),
+    JSON.stringify({ status: scrJson.status, screens: scrJson.screens.map((s) => [s.title, s.controls.length, s.buttons.length, s.tables.length]), pj: pjCtl && { l: pjCtl.labelCandidates, n: pjCtl.options.length, c: pjCtl.maxCount } }));
+
   writeFileSync(resolve(out, 'export-file-list.txt'), names.sort().join('\n'));
-  for (const f of ['scenario.md', 'input-mapping.md', 'README.md', 'implementation-request.md', 'manifest.json']) writeFileSync(resolve(out, `sample-${f}`), text(f));
+  for (const f of ['scenario.md', 'input-mapping.md', 'README.md', 'implementation-request.md', 'manifest.json', 'screens.md']) writeFileSync(resolve(out, `sample-${f}`), text(f));
 
   // --- 20. 再生 (v2): 記録 → 再生 → 結果の保存 ---
   // UI は別途実装中のため、拡張ページ（レビュー画面）から Service Worker へ直接メッセージを送って操作する。
