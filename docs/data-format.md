@@ -47,7 +47,7 @@ tests/e2e/       実ブラウザ検証（Playwright）
 | 対象 | 主な項目 |
 |---|---|
 | Project | `id` `name` `description` `createdAt` |
-| Scenario | `name` `purpose` `preconditions` `expectedResult` `openQuestions` `sessions[]`（記録日時・状態・ブラウザ等の環境・一時停止履歴） `groups[]` `replacementRules[]` `variables[]`(v2) `urlRewrites[]`(v2・省略可。再生時の URL の置き換え `id` `from` `to` `enabled`) |
+| Scenario | `name` `purpose` `preconditions` `expectedResult` `openQuestions` `sessions[]`（記録日時・状態・ブラウザ等の環境・一時停止履歴） `groups[]` `replacementRules[]` `variables[]`(v2) `urlRewrites[]`(v2・省略可。再生時の URL の置き換え `id` `from` `to` `enabled`) `checklist`(追加・省略可。調査の確認リスト。項目 ID → `{ status, note? }`。`status`: `unchecked` / `recorded` / `not-applicable` / `unverifiable`。未設定の項目は `unchecked`。項目は `initial` `existing` `validation` `success` `failure` `undo` `dependent` `many` で、文言は `src/shared/checklist.ts`) |
 | StepGroup | `id` `name` `parentId`(v2, null は最上位) `order`(v2, 同じ親の中の表示順) |
 | ReplacementRule | `find` `replaceWith` `enabled` `isRegex`(v2) `flags`(v2) |
 | ScenarioVariable (v2) | `id` `name` `defaultValue` `description` `secret`。secret の変数は既定値を保存しない（保存 API が落とす） |
@@ -112,9 +112,10 @@ tests/e2e/       実ブラウザ検証（Playwright）
 | `selector` | 人が指定したセレクター（`language`: css / xpath）。記録された候補より先に試す。安定性は未検証 |
 | `wait` | 操作後の待機条件（WaitCondition）。未指定は既定（DOM 変化の 400ms の静止。上限 2.5 秒） |
 | `onFail` | `stop`（既定）/ `continue` |
-| `timeoutMs` | 1 手順の上限時間（既定 10 秒） |
+| `timeoutMs` | 1 手順の上限時間（既定 10 秒）。対象要素を探す時間と待機条件の観測に使う。待機条件が `delay` の時間はこれに含めず、別に待つ（上限時間を延ばすと、遅れて現れた要素まで操作してしまうため） |
+| `pauseBefore` | (追加) 停止位置。再生がこの手順の前まで来たら、実行せずに一時停止する（`ActiveReplayWait` の `breakpoint`）。再生の先頭の手順では止めない |
 
-WaitCondition: `kind` = `none` / `element-present` / `element-absent`（`value` は CSS セレクター）/ `text-present`（`value` を含む文字列。`isRegex` で正規表現）/ `url-matches`（URL が `value` を含む。`isRegex` で正規表現）/ `dom-quiet`（`quietMs`）。記録時の操作間隔（時刻差）は待機時間に使いません。DOM 変化の静止は画面変化の観測であり、業務処理の完了ではありません。
+WaitCondition: `kind` = `none` / `element-present` / `element-absent`（`value` は CSS セレクター）/ `text-present`（`value` を含む文字列。`isRegex` で正規表現）/ `url-matches`（URL が `value` を含む。`isRegex` で正規表現）/ `dom-quiet`（`quietMs`）/ `element-enabled`（追加。`value` の CSS セレクターに一致する要素のうち、`:disabled` でも `aria-disabled="true"`（祖先を含む）でもないものが 1 つ以上ある）/ `delay`（追加。`delayMs` だけ待つ。画面の状態は確かめず、結果の `waitOutcome.detail` にそう書く。人が数値を入力したときだけ使う）。記録時の操作間隔（時刻差）は待機時間に使いません。DOM 変化の静止は画面変化の観測であり、業務処理の完了ではありません。
 
 #### 変数と値テンプレート
 
@@ -160,6 +161,8 @@ ReplayRun（`replayRuns` ストア）:
 | `ActiveReplayWait` の `permission` の `origin` / `originUnknown` | `origin`: 実際にアクセス権が足りないオリジン（UI は `chrome.permissions.request` で要求してから再開する）。`originUnknown`: タブの URL が読めず分からない（`origin` は省略し、UI は任意権限 `<all_urls>` の要求を案内する）。`actedResume`: 操作済みで、再開すると観測だけから続ける |
 | 設定 `tracelens.settings` の `lang` | 拡張 UI の表示言語（`ja` が既定、`en`）。`chrome.storage.local` に保存し、記録・出力には影響しない |
 
+`ActiveReplayWait` の `breakpoint`（追加）は、停止位置（`replay.pauseBefore`）で止まったことを示します。`stepId` の手順はまだ実行していません。`ActiveReplay.breakPassed`（追加）は、人が再開・1 手順実行を指示した位置で、その位置の停止位置ではもう一度は止まりません。
+
 `ActiveReplayWait` の `failed-step` は `acted`（`yes` / `possibly` / `no`）を持ちます。`yes` / `possibly` のとき、UI は再試行の前に警告と確認を出します。
 
 ### 削除
@@ -190,6 +193,8 @@ tracelens-export/
   implementation-request.md   実装担当AIに渡す依頼文のひな型
   manifest.json               schemaVersion、出力日時、成果物一覧、除外した手順番号
   steps.json                  構造化された操作記録
+  （scenario.md の「調査の確認リスト」と steps.json の checklist に、人が付けた確認リストの状態とメモ。実装依頼に未確認・確かめられない項目）
+  screens.md / screens.json   画面ごとのまとめ（入力欄・選択肢・ボタン・表の列・見出し。出力した DOM から作る）
   screenshots/step-NNNN-<stepId>.1-press.png   押下時の画面（どこを操作したかはこれを見る）
   screenshots/step-NNNN-<stepId>.2-after.png   操作後の画面
   screenshots/step-NNNN-<stepId>.png           それ以外の画面（記録開始・読み込み後・手動保存・記録終了）
@@ -232,6 +237,20 @@ tracelens-export/
 Markdown: `scenario.md` はグループの深さに応じた見出し（`###` から。5 段目以降はパスを並べる）と、手順ごとの由来・再生設定・再生で観測した結果を出します。`input-mapping.md` に「シナリオ変数」の表、`README.md` に「再生設定と再生結果」を加えました。`implementation-request.md` の方針は変えていません。
 
 これらはすべて置換を適用したデータモデルから生成します。置換前の値・置換ルールの元の値（正規表現のパターンを含む）・変数の実行時の値・secret の既定値は出力しません。
+
+### 画面ごとのまとめ（`screens.md` / `screens.json`。追加）
+
+出力した DOM（置換・除外を済ませたもの）を解析して、画面ごとに一覧にします。フォームの現在値（`form-state.json`）は使いません。
+
+- **画面の分け方**: DOM の文書の URL（origin + path。クエリと `#` 以降は外す）と題名（トップの文書は記録時の `title`。フレームの DOM は空）の組。並びは最初に観測した手順の順。
+- `screens[]`: `url` `title` `headings`（h1〜h3、12 件まで）`steps[]`（`seq` `stepId` `domPath` `truncated`）`controls[]` `buttons[]` `tables[]`。
+- `controls[]`: `kind`（`input` / `select` / `textarea` / `radio-group` / `checkbox`）`type` `name` `id` `labelCandidates`（label[for]・囲む label・aria-label・aria-labelledby・表の列見出し・placeholder・title の順の候補）`required` `observedDisabled`（観測したいずれかの時点で無効だった）`readOnly` `maxLength` `options`（select と radio-group。記録中に観測した選択肢の和。300 件で打ち切り、`optionsTruncated`）`maxCount`（1 つの DOM に同じ欄が並んだ最大数。明細行など）`seenInSteps`。`type="hidden"` は含めません。ラジオは `name` ごとに 1 つにまとめます。
+- `buttons[]`: `button`、`[role=button]`、`input[type=submit|button|reset|image]` の文字（`text`）・`id`・`name`・`type`。
+- `tables[]`: 見出しの行（`thead` の行、なければ `th` を含む最初の行）の列名 `columns`、`caption`、観測した本体の行の最大数 `maxBodyRows`。
+- 直列化した open Shadow DOM（`<template shadowrootmode="open">` の中身。入れ子を含む）も調べます。label[for] と aria-labelledby の対応は、同じ Shadow DOM の中で引きます。
+- **入力欄の値は含めません。** 選択肢とボタンの文字は DOM にあるものです。選択肢の重複は、空白を整理し長さを打ち切った後の形で判定します。
+- ラベルは簡易推定の候補です（Accessible Name の計算ではない）。選択肢・行数・無効の状態は記録中に観測したもので、すべてとは限りません。
+- `status`: `created` / `unavailable`（HTML を解析できない環境など。`reason` に理由。空の一覧を成功として出さない）。
 
 ### 置換ルールの正規表現 (v2)
 

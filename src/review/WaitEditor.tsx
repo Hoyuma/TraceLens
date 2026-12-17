@@ -6,9 +6,11 @@ const KIND_OPTIONS = [
   { value: 'none', label: 'wait.none' },
   { value: 'dom-quiet', label: 'wait.domQuiet' },
   { value: 'element-present', label: 'wait.elPresent' },
+  { value: 'element-enabled', label: 'wait.elEnabled' },
   { value: 'element-absent', label: 'wait.elAbsent' },
   { value: 'text-present', label: 'wait.textPresent' },
   { value: 'url-matches', label: 'wait.urlMatches' },
+  { value: 'delay', label: 'wait.delay' },
 ] as const satisfies readonly { value: WaitCondition['kind']; label: string }[];
 
 /**
@@ -24,12 +26,12 @@ export function WaitEditor({ value, onChange, allowDefault = true }: { value: Wa
       <select data-testid="wait-kind" value={kind ?? '__default'} onChange={(e) => {
         const v = e.target.value;
         if (v === '__default') onChange(undefined);
-        else onChange({ kind: v as WaitCondition['kind'], ...(v === 'dom-quiet' ? { quietMs: 400 } : {}) });
+        else onChange({ kind: v as WaitCondition['kind'], ...(v === 'dom-quiet' ? { quietMs: 400 } : v === 'delay' ? { delayMs: 1000 } : {}) });
       }}>
         {allowDefault && <option value="__default">{t('wait.default')}</option>}
         {KIND_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
       </select>
-      {(kind === 'element-present' || kind === 'element-absent') && (
+      {(kind === 'element-present' || kind === 'element-absent' || kind === 'element-enabled') && (
         <input data-testid="wait-value" style={{ marginTop: 4 }} value={value?.value ?? ''} placeholder={t('wait.cssPh')} onChange={(e) => set({ value: e.target.value })} />
       )}
       {(kind === 'text-present' || kind === 'url-matches') && (<>
@@ -44,6 +46,14 @@ export function WaitEditor({ value, onChange, allowDefault = true }: { value: Wa
         </label>
       )}
       {kind === 'dom-quiet' && <div className="small muted">{t('wait.quietNote')}</div>}
+      {kind === 'element-enabled' && <div className="small muted">{t('wait.enabledNote')}</div>}
+      {kind === 'delay' && (<>
+        <label className="row small" style={{ gap: 4, marginTop: 4 }}>{t('wait.delayLabel')}
+          <input data-testid="wait-delay" type="number" min={0.1} step={0.1} style={{ width: 90 }} value={value?.delayMs === undefined ? '' : value.delayMs / 1000} placeholder="1"
+            onChange={(e) => set({ delayMs: e.target.value === '' ? undefined : Math.round(Number(e.target.value) * 1000) })} /> {t('wait.delayUnit')}
+        </label>
+        <div className="note warn small" data-testid="wait-delay-note">{t('wait.delayNote')}</div>
+      </>)}
       {kind === undefined && <div className="small muted">{t('wait.defaultNote')}</div>}
       {errs.map((e, i) => <div key={i} className="note err" data-testid="wait-error">{e}</div>)}
     </div>

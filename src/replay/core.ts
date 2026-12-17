@@ -10,7 +10,7 @@
 //    （空のまま送信されるため）。人がページを操作すると値が渡る。
 //  - 待機の observed は「条件を観測できた」であって業務処理の完了ではない。
 import type { ReplaySelector, ResolvedReplayAction, WaitOutcome } from '../shared/replay';
-import { DEFAULT_QUIET_MAX_MS, DEFAULT_QUIET_MS } from '../shared/replay';
+import { DEFAULT_QUIET_MAX_MS, DEFAULT_QUIET_MS, delayOutcome } from '../shared/replay';
 import type { ReplayRunReply } from '../shared/messages';
 import type { WaitCondition } from '../shared/types';
 import { autofillPending, fieldHasValue, isSensitiveField, markSensitiveFields } from '../shared/sensitive';
@@ -270,10 +270,22 @@ export function evaluateWait(cond: WaitCondition, doc: Document, href: string): 
       try { n = [...doc.querySelectorAll(v)].filter((e) => e.tagName.toLowerCase() !== OVERLAY_TAG).length; } catch { return { error: 'CSS セレクターが不正' }; }
       return { met: cond.kind === 'element-present' ? n > 0 : n === 0 };
     }
+    case 'element-enabled': {
+      if (!v) return { error: 'セレクターが指定されていない' };
+      let els: Element[];
+      try { els = [...doc.querySelectorAll(v)].filter((e) => e.tagName.toLowerCase() !== OVERLAY_TAG); } catch { return { error: 'CSS セレクターが不正' }; }
+      return { met: els.some(isEnabledElement) };
+    }
     case 'text-present': if (!v) return { error: '文字列が指定されていない' }; return test(pageText(doc));
     case 'url-matches': if (!v) return { error: 'URL が指定されていない' }; return test(href);
     default: return { error: `この関数では評価しない種別: ${cond.kind}` };
   }
+}
+
+/** 無効（:disabled、または aria-disabled="true" の要素・祖先）でない */
+export function isEnabledElement(e: Element): boolean {
+  try { if (e.matches(':disabled')) return false; } catch { /* 擬似クラスを使えない要素 */ }
+  return !e.closest('[aria-disabled="true"]');
 }
 
 export interface WaitEnv { doc: Document; win: Window; href?: () => string; now?: () => number }
@@ -304,6 +316,10 @@ export function waitDomQuiet(env: WaitEnv, quietMs: number, maxMs: number): Prom
 export async function waitFor(cond: WaitCondition, env: WaitEnv, deadline: number, quietMaxMs = DEFAULT_QUIET_MAX_MS): Promise<WaitOutcome> {
   const now = env.now ?? Date.now;
   if (cond.kind === 'none') return { kind: 'none', status: 'not-applicable' };
+  if (cond.kind === 'delay') {
+    const ms = cond.delayMs && cond.delayMs > 0 ? cond.delayMs : 0;
+    return new Promise((resolve) => setTimeout(() => resolve(delayOutcome(ms)), ms));
+  }
   if (cond.kind === 'dom-quiet') {
     const q = cond.quietMs && cond.quietMs > 0 ? cond.quietMs : DEFAULT_QUIET_MS;
     return waitDomQuiet(env, q, Math.min(Math.max(deadline - now(), q), Math.max(quietMaxMs, q * 2)));

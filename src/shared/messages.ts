@@ -219,6 +219,8 @@ export type ActiveReplayWait =
   | { code: 'manual-step'; stepId: string; message: string }
   | { code: 'paused-by-user'; message: string }
   | { code: 'step-mode'; message: string }
+  /** (追加) 人が指定した停止位置（StepReplayConfig.pauseBefore）。stepId の手順はまだ実行していない */
+  | { code: 'breakpoint'; stepId: string; message: string }
   /** acted: (追加) 失敗した手順の操作を実行したか。yes / possibly のとき再試行は二重操作になり得る（UI は警告と確認を挟む） */
   | { code: 'failed-step'; stepId: string; message: string; acted?: ActedState }
   | { code: 'secret-required'; names: string[]; message: string }
@@ -247,6 +249,8 @@ export interface ActiveReplay {
   position: number;
   /** 1 手順ずつ進める（ui:replay-step） */
   stepMode: boolean;
+  /** (追加) 人が再開・1 手順実行を指示した位置。この位置の停止位置では止めない（同じ位置で止まり続けないため） */
+  breakPassed?: number;
   waitReason?: ActiveReplayWait;
   /** secret でない変数の実行時の値 */
   variableValues: Record<string, string>;
