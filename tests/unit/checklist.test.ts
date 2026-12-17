@@ -9,8 +9,9 @@ import { getScenario, patchScenario, putScenario } from '../../src/shared/db';
 import { mkArtifacts, mkProject, mkScenario, mkStep, renderStub } from './fixtures';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const listeners = new Set<(m: unknown) => void>();
 (globalThis as { chrome?: unknown }).chrome = {
-  runtime: { onMessage: { addListener: () => undefined, removeListener: () => undefined }, sendMessage: vi.fn(async () => undefined), getManifest: () => ({ version: '0.1.0' }) },
+  runtime: { onMessage: { addListener: (f: (m: unknown) => void) => { listeners.add(f); }, removeListener: (f: (m: unknown) => void) => { listeners.delete(f); } }, sendMessage: vi.fn(async () => undefined), getManifest: () => ({ version: '0.1.0' }) },
   storage: { session: { get: async () => ({}) }, onChanged: { addListener: () => undefined, removeListener: () => undefined } },
 };
 
@@ -140,6 +141,47 @@ describe('画面: 保存待ちのメモと、ほかの画面への知らせ', ()
     await act(async () => { sel.value = 'recorded'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
     await flush();
     expect(send).toHaveBeenCalledWith({ t: 'evt:changed' });
+    await act(async () => { root.unmount(); });
+  });
+});
+
+describe('画面: ページを閉じるときと、ほかの画面で書かれたメモ', () => {
+  const flush = async (ms = 20) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); };
+  const noteEl = (id: string) => document.querySelector(`[data-id="${id}"] [data-testid="checklist-note"]`) as HTMLInputElement;
+  const typeNote = async (id: string, v: string) => {
+    const el = noteEl(id);
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+
+  it('ページを閉じる（pagehide）ときに、保存待ちのメモを書く（React の後始末は呼ばれない）', async () => {
+    await putScenario(mkScenario('scn_p'));
+    document.body.innerHTML = '<div id="r5"></div>';
+    const { Checklist } = await import('../../src/ui/Checklist');
+    const root = createRoot(document.getElementById('r5')!);
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_p' })); });
+    await flush();
+    await typeNote('validation', '閉じる直前のメモ');
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    await flush(50);
+    expect((await getScenario('scn_p'))?.checklist?.validation?.note).toBe('閉じる直前のメモ');
+    await act(async () => { root.unmount(); });
+  });
+
+  it('保存が済んだメモは、ほかの画面で書き換えられたら新しい内容を表示する', async () => {
+    await putScenario(mkScenario('scn_m'));
+    document.body.innerHTML = '<div id="r6"></div>';
+    const { Checklist } = await import('../../src/ui/Checklist');
+    const root = createRoot(document.getElementById('r6')!);
+    await act(async () => { root.render(createElement(Checklist, { scenarioId: 'scn_m' })); });
+    await flush();
+    await typeNote('dependent', 'こちらのメモ');
+    await flush(600);
+    expect((await getScenario('scn_m'))?.checklist?.dependent?.note).toBe('こちらのメモ');
+    // ほかの画面で書き換えられ、変更の知らせが届いた
+    await patchScenario('scn_m', (s) => { s.checklist = setChecklistEntry(s.checklist, 'dependent', { note: 'あちらのメモ' }); });
+    await act(async () => { for (const f of listeners) f({ t: 'evt:changed' }); });
+    await flush(300);
+    expect(noteEl('dependent').value).toBe('あちらのメモ');
     await act(async () => { root.unmount(); });
   });
 });

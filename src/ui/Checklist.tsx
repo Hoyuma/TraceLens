@@ -14,6 +14,9 @@ const STATUSES: ChecklistStatus[] = ['unchecked', 'recorded', 'not-applicable', 
  * 状態はその場で保存し、メモは入力が止まってから保存する。保存は項目ごと（ほかの画面で付けた項目を消さない）。
  * 保存したら、開いているほかの画面（パネル・レビュー画面）へ変更を知らせる（出力が古い内容にならないように）。
  * 画面を閉じる・シナリオを切り替えるときは、保存待ちのメモを元のシナリオへ書いてから外す。
+ * ページ自体を閉じるとき（タブ・パネルを閉じる）は React の後始末が呼ばれないため、ページが隠れた時点で書く
+ * （閉じる直前の書き込みが最後まで終わる保証はない。docs/decisions.md 判断 67）。
+ * 保存が済んだメモの下書きは外し、ほかの画面で書かれた新しい内容が見えるようにする（保存の間に書き足した分は残す）。
  */
 export function Checklist({ scenarioId, open = true, onChanged }: { scenarioId: string; open?: boolean; onChanged?: () => void }) {
   const [sc, setSc] = useState<Scenario | null>(null);
@@ -32,14 +35,27 @@ export function Checklist({ scenarioId, open = true, onChanged }: { scenarioId: 
     onChangedRef.current?.();
     return next;
   }, []);
+  /** 保存が済んだ下書きを外す（保存の間に書き足していたら残す） */
+  const settle = useCallback((sid: string, id: ChecklistId, v: string) => {
+    if (pending.current.scenarioId !== sid) return;
+    setNotes((n) => { if (n[id] !== v) return n; const { [id]: _done, ...rest } = n; return rest; });
+  }, []);
   /** 保存待ちのメモをすべて書く（タイマーは止める） */
   const flush = useCallback(() => {
     const pd = pending.current;
     for (const x of Object.values(timers.current)) clearTimeout(x);
     timers.current = {};
     pending.current = { scenarioId: pd.scenarioId, notes: {} };
-    for (const [id, note] of Object.entries(pd.notes)) void write(pd.scenarioId, id as ChecklistId, { note });
-  }, [write]);
+    for (const [id, note] of Object.entries(pd.notes)) void write(pd.scenarioId, id as ChecklistId, { note }).then(() => settle(pd.scenarioId, id as ChecklistId, note as string));
+  }, [write, settle]);
+
+  // ページを閉じる・隠すときにも書く（タブやパネルを閉じても React の後始末は呼ばれない）
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHide);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHide); };
+  }, [flush]);
 
   // シナリオを切り替える前・画面を閉じる前に、保存待ちのメモを元のシナリオへ書く
   useEffect(() => {
@@ -58,7 +74,7 @@ export function Checklist({ scenarioId, open = true, onChanged }: { scenarioId: 
     setNotes((n) => ({ ...n, [id]: v }));
     pending.current.notes[id] = v;
     clearTimeout(timers.current[id]);
-    timers.current[id] = window.setTimeout(() => { delete pending.current.notes[id]; delete timers.current[id]; void save(id, { note: v }); }, 400);
+    timers.current[id] = window.setTimeout(() => { delete pending.current.notes[id]; delete timers.current[id]; void save(id, { note: v }).then(() => settle(scenarioId, id, v)); }, 400);
   };
   const c = checklistCounts(sc);
 
