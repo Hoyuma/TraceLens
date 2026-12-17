@@ -7,6 +7,7 @@ import { FULL_PAGE_LIMITS, cropForElement, planScroll, sameRect, type ScannedFra
 import { decideBeforeScreenshot } from '../shared/beforeShot';
 import { decidePressShot } from '../shared/pressShot';
 import { CAPTURE_WINDOW_MS, captureWaitMs, type CaptureKind, type CaptureRecord } from '../shared/captureSlot';
+import { createStateCache } from '../shared/stateCache';
 import { applySwitch, decideOnCreated, decideOnRemoved, type TabRef, type TabSwitchState } from '../shared/tabSwitch';
 import { composeFullPage, cropBlob, imageSize } from './imageOps';
 import { addStep, getScenario, getStep, listScenarios, listSteps, patchScenario, patchStep, putArtifact } from '../shared/db';
@@ -18,15 +19,13 @@ const LAST_ENDED_KEY = 'tracelens.lastEnded';
 const iso = (ms: number = Date.now()) => new Date(ms).toISOString();
 
 // ---- 状態 -------------------------------------------------------------------
-let cache: ActiveSession | null | undefined;
-async function getS(): Promise<ActiveSession | null> {
-  if (cache === undefined) cache = ((await chrome.storage.session.get(STATE_KEY))[STATE_KEY] as ActiveSession | undefined) ?? null;
-  return cache;
-}
-async function setS(s: ActiveSession | null): Promise<void> {
-  cache = s;
-  if (s) await chrome.storage.session.set({ [STATE_KEY]: s }); else await chrome.storage.session.remove(STATE_KEY);
-}
+// 起動直後に同時に読まれても読み込みは 1 回だけ（後から終わった読み込みで、進めた nextSeq を巻き戻さないため）
+const state = createStateCache<ActiveSession | null>(
+  async () => ((await chrome.storage.session.get(STATE_KEY))[STATE_KEY] as ActiveSession | undefined) ?? null,
+  async (s) => { if (s) await chrome.storage.session.set({ [STATE_KEY]: s }); else await chrome.storage.session.remove(STATE_KEY); },
+);
+const getS = (): Promise<ActiveSession | null> => state.get();
+const setS = (s: ActiveSession | null): Promise<void> => state.set(s);
 let chain: Promise<unknown> = Promise.resolve();
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
   const p = chain.then(fn, fn);

@@ -231,7 +231,7 @@ try {
   db = await dump(panel);
   const afterSw = db.steps.slice(n1);
   check('C02', `Service Worker 停止後も記録が継続し、既存の記録も残る（SW停止を${swStopped ? '確認' : '確認できず'}）`, swStopped && afterSw.some((s) => s.kind === 'input' && s.value?.text === '2') && db.steps.length > n1 && db.steps[0].kind === 'session-start', kinds(afterSw).join(','));
-  check('C03', 'Enter キーが、直前の入力の確定後にキー操作として記録される', JSON.stringify(kinds(afterSw)) === JSON.stringify(['input', 'key']) && afterSw[1].key?.key === 'Enter', kinds(afterSw).join(','));
+  check('C03', 'Enter キーが、直前の入力の確定後にキー操作として記録される', JSON.stringify(kinds(afterSw)) === JSON.stringify(['input', 'key']) && afterSw[1].key?.key === 'Enter', afterSw.map((s) => `${s.kind}#${s.seq}`).join(','));
   check('C04', '一時停止中に人が入力した値は、再開後も「入力済みの値」として記録されない', !JSON.stringify(db.steps).includes('paused-typing') && !afterSw.some((s) => s.kind === 'prefill'), kinds(afterSw).join(','));
   sw = await getSw(context);
 
@@ -341,7 +341,7 @@ try {
   const end = db.steps.at(-1);
   check('H01', '終了時に最終状態（画面・DOM）が保存され、セッションが終了状態になる', end.kind === 'session-end' && end.screenshot.status === 'captured' && end.dom.status === 'captured' && db.scenarios[0].sessions[0].status === 'ended', JSON.stringify([end.kind, end.screenshot.status, db.scenarios[0].sessions[0].status]));
   check('H02', '取得待ちのまま残った成果物がない（すべて取得済みか理由付き）', db.steps.every((s) => s.screenshot.status !== 'pending' && s.dom.status !== 'pending' && (['captured', 'not-applicable'].includes(s.screenshot.status) || !!s.screenshot.reason)), JSON.stringify(db.steps.filter((s) => s.screenshot.status === 'pending' || s.dom.status === 'pending').map((s) => s.seq)));
-  check('H03', 'seq が欠番・重複なく操作順に振られている', db.steps.every((s, i) => s.seq === i + 1), '');
+  check('H03', 'seq が欠番・重複なく操作順に振られている', db.steps.every((s, i) => s.seq === i + 1), db.steps.filter((s, i) => s.seq !== i + 1).slice(0, 5).map((s) => `${s.kind}#${s.seq}`).join(','));
   check('H04', 'パネルで書いたメモが保存されている', db.steps.some((s) => s.annotation.purpose === '登録済みデータの再表示を確認する'), '');
   const nAfterStop = db.steps.length;
   await page.click('#nav-entry');
