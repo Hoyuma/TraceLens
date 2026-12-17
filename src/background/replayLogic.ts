@@ -178,3 +178,12 @@ export function clickMarkedInMainWorld(attr: string, token: string): { ok: boole
   else el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 1 }));
   return { ok: true };
 }
+
+/**
+ * 停止位置で止めるか。計画の先頭（開始した直後）では止めない。
+ * 人が再開・1 手順実行を指示した位置（breakPassed）でも止めない。
+ */
+export function shouldBreak(r: Pick<ActiveReplay, 'position' | 'breakPassed' | 'plan'>): boolean {
+  const a = r.plan[r.position];
+  return !!a?.pauseBefore && r.position > 0 && r.breakPassed !== r.position;
+}

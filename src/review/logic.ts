@@ -3,7 +3,7 @@
 // 表示用のツリー、並べ替え・ドラッグの計画、再生設定の検査、再生開始前の計算をここに置く。
 import { effectiveOrder, orderedSteps, reorderSteps } from '../shared/steps';
 import { templateProblems, extractVariableNames, collectUsedVariables } from '../shared/variables';
-import { DEFAULT_REPLAY_TIMEOUT_MS, type ReplayAction, type ReplayStepResult } from '../shared/replay';
+import { DEFAULT_REPLAY_TIMEOUT_MS, buildReplayPlan, type ReplayAction, type ReplayStepResult } from '../shared/replay';
 import type { ReplayMode, ReplayRun } from '../shared/replay';
 import { t } from '../ui/i18n';
 import type { ReplacementRule, Scenario, ScenarioVariable, Step, StepGroup, StepReplayConfig, WaitCondition } from '../shared/types';
@@ -171,7 +171,10 @@ export function validateWaitCondition(w: WaitCondition): string[] {
     case 'dom-quiet':
       if (w.quietMs !== undefined && !(Number.isFinite(w.quietMs) && w.quietMs > 0 && w.quietMs <= TIMEOUT_MAX_MS)) errs.push(t('logic.quietInvalid'));
       break;
-    case 'element-present': case 'element-absent': {
+    case 'delay':
+      if (!(typeof w.delayMs === 'number' && Number.isFinite(w.delayMs) && w.delayMs > 0 && w.delayMs <= TIMEOUT_MAX_MS)) errs.push(t('logic.delayInvalid', { max: TIMEOUT_MAX_MS / 1000 }));
+      break;
+    case 'element-present': case 'element-absent': case 'element-enabled': {
       const e = validateSelectorText('css', w.value ?? '');
       if (e) errs.push(t('logic.waitElement', { e }));
       break;
@@ -202,13 +205,15 @@ export function cleanReplayConfig(c: StepReplayConfig): StepReplayConfig | undef
   if (c.selector && c.selector.selector.trim()) out.selector = { language: c.selector.language, selector: c.selector.selector.trim() };
   if (c.wait) {
     const w: WaitCondition = { kind: c.wait.kind };
-    if (c.wait.value !== undefined && ['element-present', 'element-absent', 'text-present', 'url-matches'].includes(c.wait.kind)) w.value = c.wait.value;
+    if (c.wait.value !== undefined && ['element-present', 'element-absent', 'element-enabled', 'text-present', 'url-matches'].includes(c.wait.kind)) w.value = c.wait.value;
+    if (c.wait.kind === 'delay' && c.wait.delayMs !== undefined) w.delayMs = c.wait.delayMs;
     if (c.wait.isRegex && (c.wait.kind === 'text-present' || c.wait.kind === 'url-matches')) w.isRegex = true;
     if (c.wait.kind === 'dom-quiet' && c.wait.quietMs !== undefined) w.quietMs = c.wait.quietMs;
     out.wait = w;
   }
   if (c.onFail && c.onFail !== 'stop') out.onFail = c.onFail;
   if (c.timeoutMs !== undefined) out.timeoutMs = c.timeoutMs;
+  if (c.pauseBefore) out.pauseBefore = true;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -263,6 +268,36 @@ export function replayOptionsFor(target: ReplayTarget, sel: { selectedId?: strin
       return sel.fromId && sel.toId ? { mode: 'range', opts: { fromStepId: sel.fromId, toStepId: sel.toId } } : { error: t('logic.noFromTo') };
     case 'only-selected':
       return sel.selectedId ? { mode: 'step', opts: { onlyStepIds: [sel.selectedId] } } : { error: t('logic.noStep') };
+  }
+}
+
+/** 再生する範囲の指定（画面の状態）。from / to は空なら先頭 / 最後 */
+export interface ReplayRange { target: ReplayTarget; from: string; to: string }
+export const FULL_RANGE: ReplayRange = { target: 'all', from: '', to: '' };
+
+/** 範囲の指定から、開始の指定と再生計画を作る（再生パネルと一覧の表示で同じ結果を使う） */
+export function replayPlanFor(scenario: Pick<Scenario, 'id' | 'urlRewrites'>, steps: readonly Step[], range: ReplayRange, selId: string | null):
+  { optsRes: ReturnType<typeof replayOptionsFor>; planRes: { plan: ReplayAction[] } | { error: string } } {
+  const ordered = orderedSteps(steps.filter((s) => s.scenarioId === scenario.id));
+  const optsRes = replayOptionsFor(range.target, { selectedId: selId ?? undefined, fromId: range.from || ordered[0]?.id, toId: range.to || ordered.at(-1)?.id });
+  if ('error' in optsRes) return { optsRes, planRes: { error: optsRes.error } };
+  try { return { optsRes, planRes: { plan: buildReplayPlan(scenario, steps, optsRes.opts) } }; } catch (e) { return { optsRes, planRes: { error: (e as Error).message } }; }
+}
+
+/**
+ * 一覧で選んだ手順を起点に範囲を作る。
+ * - from: この手順から（終わりは今の指定を保つ。今の指定が範囲でなければ最後まで）
+ * - to: この手順まで（始まりは今の指定を保つ。今の指定が範囲でなければ先頭から）
+ * - only: この手順だけ（始まりと終わりを同じ手順にした範囲）
+ * 始まりが終わりより後になった場合は、計画を作るときに入れ替える（buildReplayPlan）。
+ */
+export function rangeFromStep(cur: ReplayRange, stepId: string, how: 'from' | 'to' | 'only'): ReplayRange {
+  const keep = cur.target === 'range';
+  switch (how) {
+    case 'from': return { target: 'range', from: stepId, to: keep ? cur.to : '' };
+    case 'to': return { target: 'range', from: keep ? cur.from : '', to: stepId };
+    // 選んだ手順を固定する（あとで別の手順を選んでも範囲は変わらない）
+    case 'only': return { target: 'range', from: stepId, to: stepId };
   }
 }
 

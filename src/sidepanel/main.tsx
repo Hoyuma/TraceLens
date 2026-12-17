@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../ui/theme.css';
 import { AnnotationEditor, Brand, LangSelect, sendUi, useChanged, useReplay, useSession } from '../ui/common';
@@ -7,6 +7,7 @@ import { SCHEMA_VERSION, hasAnnotation, newId, type Project, type Scenario, type
 import { captureLevel, captureProblems, kindLabel, stepSummary } from '../shared/describe';
 import { t, useI18n } from '../ui/i18n';
 import { Help } from '../ui/Help';
+import { Checklist } from '../ui/Checklist';
 import { SETTINGS_KEY, type RecordSettings } from '../shared/messages';
 
 const params = new URLSearchParams(location.search);
@@ -97,6 +98,11 @@ function App() {
   useEffect(() => { const i = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(i); }, []);
 
   const elapsed = session ? (session.pausedAt ?? Date.now()) - session.startedAt - session.pausedAccumMs : 0;
+  // 記録を終えた直後か（確認リストを開いて出す）。シナリオを切り替えたら戻す
+  const [justEnded, setJustEnded] = useState(false);
+  const hadSession = useRef(false);
+  useEffect(() => { if (hadSession.current && !session) setJustEnded(true); if (session) setJustEnded(false); hadSession.current = !!session; }, [session]);
+  useEffect(() => { if (!session) setJustEnded(false); }, [scenarioId]); // eslint-disable-line react-hooks/exhaustive-deps
   const sessionSteps = useMemo(() => (session ? steps.filter((s) => s.sessionId === session.sessionId) : steps), [steps, session]);
   const recent = sessionSteps.slice(-8).reverse();
   const selected = sessionSteps.find((s) => s.id === selId) ?? sessionSteps.at(-1) ?? null;
@@ -240,6 +246,9 @@ function App() {
           </ul>
         )}
       </div>}
+
+      {/* 記録のあるシナリオ: 調べ漏れがないかを確かめる。記録を終えた直後は開いて出す */}
+      {!session && sessionSteps.length > 0 && activeScenarioId && <div className="card" data-testid="panel-checklist"><Checklist key={activeScenarioId} scenarioId={activeScenarioId} open={justEnded} /></div>}
 
       <div className="card">
         <button data-testid="btn-review" className={!session && sessionSteps.length ? 'primary' : ''} disabled={!activeScenarioId} onClick={openReview} style={{ width: '100%' }}>{t('sp.openReview')}</button>
