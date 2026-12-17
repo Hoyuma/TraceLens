@@ -23,12 +23,19 @@ interface Props {
   results: Map<string, ReplayStepResult>;
   /** 再生中の手順 */
   currentStepId?: string;
+  /** (再生の画面) 再生する手順。含まれない手順は薄く表示する */
+  plannedIds?: Set<string>;
+  /** (再生の画面) 範囲の始まりと終わり（空は先頭・最後） */
+  rangeEnds?: { from: string; to: string };
+  /** (再生の画面) 再生中は設定を変えない */
+  replayLocked?: boolean;
+  onStepReplay?: (s: Step, p: { skip?: boolean; pauseBefore?: boolean }) => void;
 }
 
 type Drag = { kind: 'step' | 'group'; id: string } | null;
 type Over = { key: string; where: 'before' | 'after' | 'into' } | null;
 
-export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, results, currentStepId }: Props) {
+export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, results, currentStepId, plannedIds, rangeEnds, replayLocked, onStepReplay }: Props) {
   const { lang } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<Drag>(null);
@@ -77,16 +84,24 @@ export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, re
     const o = over?.key === s.id ? over.where : null;
     const up = moveStepChanges(steps, groups, s.id, 'up').length > 0;
     const down = moveStepChanges(steps, groups, s.id, 'down').length > 0;
+    const out = mode === 'replay' && !!plannedIds && !plannedIds.has(s.id);
+    const brk = mode === 'replay' && !!s.replay?.pauseBefore;
     return (
       <li key={s.id}
-        className={`s ${selId === s.id ? 'sel' : ''} ${s.includeInExport ? '' : 'excluded'} ${currentStepId === s.id ? 'now' : ''} ${drag?.id === s.id ? 'dragging' : ''} ${o ? `drop-${o}` : ''}`}
+        className={`s ${selId === s.id ? 'sel' : ''} ${s.includeInExport ? '' : 'excluded'} ${currentStepId === s.id ? 'now' : ''} ${out ? 'out' : ''} ${brk ? 'brk' : ''} ${drag?.id === s.id ? 'dragging' : ''} ${o ? `drop-${o}` : ''}`}
         style={{ paddingLeft: 6 + n.depth * 14 }}
-        data-testid="step-row" data-step-id={s.id} data-kind={s.kind} data-seq={s.seq} data-origin={s.origin ?? 'recorded'}
+        data-testid="step-row" data-step-id={s.id} data-kind={s.kind} data-seq={s.seq} data-origin={s.origin ?? 'recorded'} data-planned={mode === 'replay' && plannedIds ? String(!out) : undefined}
         draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', s.id); e.dataTransfer.effectAllowed = 'move'; setDrag({ kind: 'step', id: s.id }); }} onDragEnd={endDrag}
         onDragOver={(e) => { if (drag?.kind === 'step' && drag.id !== s.id) { e.preventDefault(); const w = whereOf(e); if (over?.key !== s.id || over.where !== w) setOver({ key: s.id, where: w }); } }}
         onDrop={(e) => { e.preventDefault(); void dropOnStep(s, whereOf(e)); }}
         onClick={() => onSelect(s.id)}>
         {mode === 'export' && <input type="checkbox" title={t('sl.includeTitle')} data-testid="step-include" checked={s.includeInExport} onClick={(e) => e.stopPropagation()} onChange={(e) => { const on = e.target.checked; void setInclude(s, on); }} />}
+        {mode === 'replay' && (
+          <span className="rp-ctl" onClick={(e) => e.stopPropagation()}>
+            <input type="checkbox" data-testid="step-run" title={t('sl.runTitle')} aria-label={t('sl.runTitle')} disabled={replayLocked} checked={!s.replay?.skip} onChange={(e) => { const on = e.target.checked; onStepReplay?.(s, { skip: !on }); }} />
+            <button className={`brk-dot ${brk ? 'on' : ''}`} data-testid="step-break" aria-pressed={brk} title={brk ? t('sl.breakOffTitle') : t('sl.breakTitle')} aria-label={t('sl.breakTitle')} disabled={replayLocked} onClick={() => onStepReplay?.(s, { pauseBefore: !brk })}>●</button>
+          </span>
+        )}
         <span className="n" title={t('sl.seqTitle', { seq: s.seq })}>{s.seq}{dispPos !== undefined && dispPos !== s.seq && <small className="pos" title={t('sl.posTitle', { pos: dispPos })} data-testid="step-pos">→{dispPos}</small>}</span>
         <div className="body">
           <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}><span className="kind">{kindLabel(s.kind, lang)}</span>
@@ -96,6 +111,9 @@ export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, re
             {captureLevel(s) === 'skip' && <span className="flag muted" title={probs.join('\n')} data-testid="flag-skip">{t('sl.noShot')}</span>}
             {!s.includeInExport && <span className="flag muted">{t('sl.excluded')}</span>}
             {mode === 'replay' && s.replay?.skip && <span className="flag muted" data-testid="flag-replay-skip" title={t('sl.skipTitle')}>{t('sl.skip')}</span>}
+            {mode === 'replay' && rangeEnds?.from === s.id && <span className="flag range" data-testid="flag-range-from">{rangeEnds.to === s.id ? t('sl.rangeOnly') : t('sl.rangeFrom')}</span>}
+            {mode === 'replay' && rangeEnds?.to === s.id && rangeEnds.from !== s.id && <span className="flag range" data-testid="flag-range-to">{t('sl.rangeTo')}</span>}
+            {brk && <span className="flag brk" data-testid="flag-break" title={t('sl.breakFlagTitle')}>{t('sl.breakFlag')}</span>}
             {mode === 'replay' && <ResultBadge result={results.get(s.id)} />}
             <span style={{ flex: 1 }} />
             <span className="mv">
@@ -140,7 +158,7 @@ export function StepList({ mode, scenario, steps, selId, onSelect, onChanged, re
       {drag && <div className={`dropzone ${over?.key === '__root' ? 'on' : ''}`} data-testid="drop-root"
         onDragOver={(e) => { if (canDropGroup(null)) { e.preventDefault(); if (over?.key !== '__root') setOver({ key: '__root', where: 'into' }); } }}
         onDrop={(e) => { e.preventDefault(); void dropOnGroup(null); }}>{drag.kind === 'step' ? t('sl.dropStep') : t('sl.dropGroup')}</div>}
-      <ul className={`slist ${mode === 'export' ? '' : 'nocheck'}`} data-testid="step-list">{renderNodes(tree)}</ul>
+      <ul className={`slist ${mode === 'export' ? '' : mode === 'replay' ? 'rpcheck' : 'nocheck'}`} data-testid="step-list">{renderNodes(tree)}</ul>
       {steps.length === 0 && <div className="small muted">{t('sl.empty')}</div>}
       {steps.length > 0 && <div className="small muted" style={{ marginTop: 6 }}>{t('sl.hint')}</div>}
     </div>

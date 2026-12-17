@@ -236,13 +236,18 @@ export type StepOrigin = 'recorded' | 'imported' | 'authored';
  * - text-present: value を含むテキストがページに現れる（isRegex なら正規表現）
  * - url-matches: URL が value を含む（isRegex なら正規表現）
  * - dom-quiet: DOM の変化が quietMs（未指定は既定値）止まる。画面変化の観測であり業務処理の完了ではない
+ * - element-enabled: value（CSS セレクター）に一致する要素のうち、無効（:disabled / aria-disabled="true"）でないものが現れる
+ * - delay: 人が指定した時間（ms）だけ待つ。画面の状態は確かめない。状態で待てない場合の最後の手段
+ *   （記録時の操作の間隔から作らない。人が数値を入力したときだけ使う）
  */
 export interface WaitCondition {
-  kind: 'none' | 'element-present' | 'element-absent' | 'text-present' | 'url-matches' | 'dom-quiet';
+  kind: 'none' | 'element-present' | 'element-absent' | 'element-enabled' | 'text-present' | 'url-matches' | 'dom-quiet' | 'delay';
   value?: string;
   isRegex?: boolean;
   /** dom-quiet の静止時間 (ms) */
   quietMs?: number;
+  /** delay: 待つ時間 (ms) */
+  delayMs?: number;
 }
 
 /** 人が指定した上書きセレクター */
@@ -260,6 +265,8 @@ export interface StepReplayConfig {
   /** 失敗時に止めるか続けるか。未指定は stop。 */
   onFail?: 'stop' | 'continue';
   timeoutMs?: number;
+  /** この手順を実行する前に一時停止する（停止位置）。再生の先頭の手順では止めない */
+  pauseBefore?: boolean;
 }
 
 /**

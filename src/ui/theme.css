@@ -151,3 +151,17 @@ details.plain { border-top: none; margin-top: 10px; padding-top: 0; }
 .slist li.s:not(.sel):not(:hover):not(:focus-within) .mv { visibility: hidden; }
 .hand ol { margin: 4px 0 10px; padding-left: 20px; }
 .step-head { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; margin-top: 4px; }
+
+/* 再生の画面: 一覧の「再生する」と停止位置 */
+.slist.rpcheck li.s { grid-template-columns: 34px 26px 1fr; }
+.slist.rpcheck li.s.excluded .body { opacity: 1; text-decoration: none; }
+.slist .rp-ctl { display: inline-flex; align-items: center; gap: 2px; }
+.slist .rp-ctl input { margin: 0; }
+.slist .brk-dot { border: 0; background: transparent; padding: 0 1px; font-size: 11px; line-height: 1; color: var(--line); cursor: pointer; }
+.slist li.s:hover .brk-dot:not(.on) { color: var(--muted); }
+.slist .brk-dot.on { color: var(--rec); }
+.slist .brk-dot:disabled { cursor: default; }
+.slist li.s.out .body, .slist li.s.out .n { opacity: .4; }
+.slist li.s.brk { box-shadow: inset 3px 0 0 var(--rec); }
+.flag.range { background: var(--sel); color: var(--accent); }
+.flag.brk { color: var(--rec); }

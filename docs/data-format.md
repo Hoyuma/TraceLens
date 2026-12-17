@@ -112,9 +112,10 @@ tests/e2e/       実ブラウザ検証（Playwright）
 | `selector` | 人が指定したセレクター（`language`: css / xpath）。記録された候補より先に試す。安定性は未検証 |
 | `wait` | 操作後の待機条件（WaitCondition）。未指定は既定（DOM 変化の 400ms の静止。上限 2.5 秒） |
 | `onFail` | `stop`（既定）/ `continue` |
-| `timeoutMs` | 1 手順の上限時間（既定 10 秒） |
+| `timeoutMs` | 1 手順の上限時間（既定 10 秒）。対象要素を探す時間と待機条件の観測に使う。待機条件が `delay` の時間はこれに含めず、別に待つ（上限時間を延ばすと、遅れて現れた要素まで操作してしまうため） |
+| `pauseBefore` | (追加) 停止位置。再生がこの手順の前まで来たら、実行せずに一時停止する（`ActiveReplayWait` の `breakpoint`）。再生の先頭の手順では止めない |
 
-WaitCondition: `kind` = `none` / `element-present` / `element-absent`（`value` は CSS セレクター）/ `text-present`（`value` を含む文字列。`isRegex` で正規表現）/ `url-matches`（URL が `value` を含む。`isRegex` で正規表現）/ `dom-quiet`（`quietMs`）。記録時の操作間隔（時刻差）は待機時間に使いません。DOM 変化の静止は画面変化の観測であり、業務処理の完了ではありません。
+WaitCondition: `kind` = `none` / `element-present` / `element-absent`（`value` は CSS セレクター）/ `text-present`（`value` を含む文字列。`isRegex` で正規表現）/ `url-matches`（URL が `value` を含む。`isRegex` で正規表現）/ `dom-quiet`（`quietMs`）/ `element-enabled`（追加。`value` の CSS セレクターに一致する要素のうち、`:disabled` でも `aria-disabled="true"`（祖先を含む）でもないものが 1 つ以上ある）/ `delay`（追加。`delayMs` だけ待つ。画面の状態は確かめず、結果の `waitOutcome.detail` にそう書く。人が数値を入力したときだけ使う）。記録時の操作間隔（時刻差）は待機時間に使いません。DOM 変化の静止は画面変化の観測であり、業務処理の完了ではありません。
 
 #### 変数と値テンプレート
 
@@ -159,6 +160,8 @@ ReplayRun（`replayRuns` ストア）:
 | `ActiveReplay.actedResume` | 手順が操作済みであることの印（`position` `stepId` `attemptId` `startedAt` ほか）。再開時（SW の再起動後を含む）は操作をせず、待機条件の観測だけを行う。印は `chrome.storage.session` に置くため SW の再起動後も有効。手順の結果が確定したら消す |
 | `ActiveReplayWait` の `permission` の `origin` / `originUnknown` | `origin`: 実際にアクセス権が足りないオリジン（UI は `chrome.permissions.request` で要求してから再開する）。`originUnknown`: タブの URL が読めず分からない（`origin` は省略し、UI は任意権限 `<all_urls>` の要求を案内する）。`actedResume`: 操作済みで、再開すると観測だけから続ける |
 | 設定 `tracelens.settings` の `lang` | 拡張 UI の表示言語（`ja` が既定、`en`）。`chrome.storage.local` に保存し、記録・出力には影響しない |
+
+`ActiveReplayWait` の `breakpoint`（追加）は、停止位置（`replay.pauseBefore`）で止まったことを示します。`stepId` の手順はまだ実行していません。`ActiveReplay.breakPassed`（追加）は、人が再開・1 手順実行を指示した位置で、その位置の停止位置ではもう一度は止まりません。
 
 `ActiveReplayWait` の `failed-step` は `acted`（`yes` / `possibly` / `no`）を持ちます。`yes` / `possibly` のとき、UI は再試行の前に警告と確認を出します。
 

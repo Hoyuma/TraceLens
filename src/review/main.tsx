@@ -24,7 +24,7 @@ import { VariablesDialog } from './VariablesDialog';
 import { ImportDialog } from './ImportDialog';
 import { ManageDialog } from './ManageDialog';
 import { applyGroupOp, setStepsGroup } from './actions';
-import { editLockReason, findability } from './logic';
+import { FULL_RANGE, cleanReplayConfig, editLockReason, findability, rangeFromStep, replayPlanFor, type ReplayRange } from './logic';
 import { OP_KINDS } from './labels';
 
 const hashParams = new URLSearchParams(location.hash.slice(1));
@@ -50,6 +50,7 @@ function App() {
   const [dialog, setDialog] = useState<null | 'add' | 'vars' | 'import' | 'manage'>(hashParams.get('manage') === '1' ? 'manage' : null);
   const [delStep, setDelStep] = useState<Step | null>(null);
   const [range, setRange] = useState({ from: '', to: '' });
+  const [rpRange, setRpRange] = useState<ReplayRange>(FULL_RANGE);
   const [newGroup, setNewGroup] = useState<string | null>(null);
   const [groupErr, setGroupErr] = useState('');
 
@@ -100,6 +101,14 @@ function App() {
 
   const lock = scenario ? editLockReason(scenario, session?.scenarioId) : null;
   const replayingThis = !!replay && replay.scenarioId === scenarioId;
+  // 再生する手順（一覧で、再生しない手順を薄く表示する）。再生中は実行中の計画、それ以外は今の範囲の指定から作る
+  const plannedIds = useMemo(() => {
+    if (mode !== 'replay' || !scenario) return undefined;
+    if (replayingThis) return new Set(replay!.plan.map((a) => a.stepId));
+    const r = replayPlanFor(scenario, steps, rpRange, sel?.id ?? null);
+    return 'plan' in r.planRes ? new Set(r.planRes.plan.map((a) => a.stepId)) : new Set<string>();
+  }, [mode, scenario, steps, rpRange, sel?.id, replayingThis, replay]);
+  const rangeEnds = rpRange.target === 'range' ? { from: rpRange.from, to: rpRange.to } : undefined;
   // 再生が始まった・止まって待っているときは、操作できる画面へ切り替える
   useEffect(() => { if (replayingThis) setMode('replay'); }, [replayingThis]);
   // 「その他」は、外を押すか項目を選ぶと閉じる
@@ -111,7 +120,14 @@ function App() {
   const fromMenu = (f: () => void) => () => { if (menu.current) menu.current.open = false; f(); };
   const reload = () => void load();
   const goEdit = (stepId: string) => { setSelId(stepId); setMode('replay'); };
-  const goScenario = (id: string) => { if (id !== scenarioId) { setSelId(null); setScenarioId(id); } else void load(); };
+  const goScenario = (id: string) => { if (id !== scenarioId) { setSelId(null); setRpRange(FULL_RANGE); setScenarioId(id); } else void load(); };
+  const setStepReplay = async (s: Step, p: { skip?: boolean; pauseBefore?: boolean }) => {
+    await patchStep(s.id, (x) => {
+      const c = cleanReplayConfig({ ...(x.replay ?? {}), ...p });
+      if (c) x.replay = c; else delete x.replay;
+    });
+    reload();
+  };
 
   const toggleInclude = async (s: Step) => { await patchStep(s.id, (x) => { x.includeInExport = !x.includeInExport; }); reload(); };
   const doDelete = async () => {
@@ -174,7 +190,8 @@ function App() {
         <div className="rv-body">
           <div className="col side">
             {session?.scenarioId === scenario.id && <div className="note warn" data-testid="recording-note">{t('rv.recordingNote')}</div>}
-            <StepList mode={mode} scenario={scenario} steps={steps} selId={sel?.id ?? null} onSelect={setSelId} onChanged={reload} results={results} currentStepId={currentStepId} />
+            <StepList mode={mode} scenario={scenario} steps={steps} selId={sel?.id ?? null} onSelect={setSelId} onChanged={reload} results={results} currentStepId={currentStepId}
+              plannedIds={plannedIds} rangeEnds={rangeEnds} replayLocked={replayingThis} onStepReplay={(s, p) => void setStepReplay(s, p)} />
             <div className="row" style={{ marginTop: 8 }}>
               <button data-testid="btn-add-step" disabled={!!lock} title={lock ?? ''} onClick={() => setDialog('add')}>{t('rv.addStep')}</button>
             </div>
@@ -194,7 +211,7 @@ function App() {
                 <button className="primary" data-testid="btn-export" disabled={!project} onClick={() => setShowExport(true)}>{t('rv.export')}</button>
               </div>
             )}
-            {mode === 'replay' && <ReplayPanel scenario={scenario} steps={steps} selId={sel?.id ?? null} session={session} replay={replay} runs={runs} viewRunId={viewRun?.id ?? null} onViewRun={setViewRunId} onGoEdit={goEdit} onSelectStep={setSelId} onChanged={reload} />}
+            {mode === 'replay' && <ReplayPanel scenario={scenario} steps={steps} selId={sel?.id ?? null} session={session} replay={replay} runs={runs} viewRunId={viewRun?.id ?? null} onViewRun={setViewRunId} onGoEdit={goEdit} onSelectStep={setSelId} onChanged={reload} range={rpRange} onRange={setRpRange} />}
             {sel && sel.pressScreenshot && (
               <div className="row small" style={{ marginBottom: 6, flexWrap: 'wrap' }} data-testid="shot-kind">
                 <button className={showPress ? 'on' : ''} data-testid="shot-kind-press" disabled={!pressArt} onClick={() => setShotKind('press')}>{t('rv.shotPress')}</button>
@@ -252,6 +269,19 @@ function App() {
                 </details>
               </>)}
               {mode === 'replay' && (<>
+                <div className="card" data-testid="step-replay-bar" style={{ marginTop: 10, padding: 8 }}>
+                  <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                    <span className="small muted">{t('rv.rangeFromHere')}</span>
+                    <button data-testid="range-from-here" disabled={replayingThis} onClick={() => setRpRange(rangeFromStep(rpRange, sel.id, 'from'))}>{t('rv.fromHere')}</button>
+                    <button data-testid="range-to-here" disabled={replayingThis} onClick={() => setRpRange(rangeFromStep(rpRange, sel.id, 'to'))}>{t('rv.toHere')}</button>
+                    <button data-testid="range-only" disabled={replayingThis} onClick={() => setRpRange(rangeFromStep(rpRange, sel.id, 'only'))}>{t('rv.onlyHere')}</button>
+                    <Help topic="range" />
+                  </div>
+                  <div className="row" style={{ flexWrap: 'wrap', gap: 12, marginTop: 6 }}>
+                    <label className="row small" style={{ gap: 4 }}><input type="checkbox" data-testid="replay-skip" disabled={replayingThis} checked={!!sel.replay?.skip} onChange={(e) => { const on = e.target.checked; void setStepReplay(sel, { skip: on }); }} />{t('sre.skip')} <Help topic="skip" /></label>
+                    <label className="row small" style={{ gap: 4 }}><input type="checkbox" data-testid="replay-break" disabled={replayingThis} checked={!!sel.replay?.pauseBefore} onChange={(e) => { const on = e.target.checked; void setStepReplay(sel, { pauseBefore: on }); }} />{t('sre.break')} <Help topic="break" /></label>
+                  </div>
+                </div>
                 <div className="sec-title" style={{ marginTop: 12 }}>{t('rv.replayResult')}</div>
                 <StepResultView result={results.get(sel.id)} run={viewRun} onEdit={() => setMode('replay')} />
                 <div className="sec-title" style={{ marginTop: 12 }}>{t('rv.replaySettings')}</div>

@@ -92,6 +92,8 @@ export interface ReplayAction {
   manualReason?: string;
   /** unsupported: 再生対象外の理由（エンジンは skipped として結果に残す） */
   unsupportedReason?: string;
+  /** (追加) 人が指定した停止位置。この手順を実行する前に一時停止する（計画の先頭では止めない） */
+  pauseBefore?: boolean;
 }
 
 /**
@@ -197,6 +199,7 @@ export function buildReplayPlan(scenario: Pick<Scenario, 'id' | 'urlRewrites'>, 
       stepId: s.id, seq: s.seq, index, kind: 'unsupported', stepKind: s.kind, label: stepSummary(s),
       selectors: rankSelectors(s), frame: s.frame.path, frameUrl: rw(s.frame.url), shadowPath: s.target?.shadowPath ?? [],
       wait: r.wait ?? { ...DEFAULT_WAIT }, onFail: r.onFail ?? DEFAULT_ON_FAIL, timeoutMs: r.timeoutMs && r.timeoutMs > 0 ? r.timeoutMs : DEFAULT_REPLAY_TIMEOUT_MS,
+      ...(r.pauseBefore ? { pauseBefore: true } : {}),
     };
     const prev = list[index - 1];
     const manual = (reason: string): ReplayAction => ({ ...base, kind: 'manual', manualReason: reason });
@@ -257,6 +260,16 @@ export function buildReplayPlan(scenario: Pick<Scenario, 'id' | 'urlRewrites'>, 
     const n = `${URL_REWRITE_NOTE}（${rule.from} → ${rule.to}）`;
     return { ...a, note: a.note ? `${a.note} / ${n}` : n };
   });
+}
+
+/** delay の待つ時間（ms）。delay でない・値が不正なら 0 */
+export function delayOf(w: WaitCondition | undefined): number {
+  return w?.kind === 'delay' && typeof w.delayMs === 'number' && Number.isFinite(w.delayMs) && w.delayMs > 0 ? w.delayMs : 0;
+}
+
+/** 指定時間の待機の結果。画面の状態は確かめていない */
+export function delayOutcome(ms: number, at: ISO = new Date().toISOString()): WaitOutcome {
+  return { kind: 'delay', status: 'observed', at, detail: `指定した ${ms}ms を待った（画面の状態は確かめていない）` };
 }
 
 /** 計画の action で使われている変数名 */

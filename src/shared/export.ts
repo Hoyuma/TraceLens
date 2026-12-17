@@ -514,6 +514,7 @@ function replayLines(st: Step): string[] {
   if (!r && st.kind !== 'wait' && st.kind !== 'prefill') return [];
   const L: string[] = ['- 再生設定:'];
   if (r?.skip) L.push('  - 再生しない（skip）');
+  if (r?.pauseBefore) L.push('  - 停止位置: 再生はこの手順の前で一時停止する（人が確かめてから続ける）');
   const redacted = st.value?.kind === 'redacted' || !!st.value?.redacted;
   if (r?.valueTemplate !== undefined) L.push(`  - 値テンプレート: \`${md(r.valueTemplate)}\`${redacted ? '（機密欄。secret の変数の値を再生の開始時に与えて入力する。値は保存・出力していない）' : ''}`);
   else if (st.kind === 'prefill') L.push('  - 値: 入力済みの値をそのまま使う（書き込まない。空なら人の操作を待つ）');
@@ -750,7 +751,7 @@ function readmeMd(c: MdCtx): string {
     `- 再生設定のある手順: ${configured} 件（\`steps.json\` の \`replay\`）`,
     `- シナリオ変数: ${c.variables.length} 件（\`input-mapping.md\`、\`steps.json\` の \`variables\`）`,
     c.run ? `- 直近の再生: ${c.run.startedAt} 開始 / 状態: ${RUN_STATUS_LABEL[c.run.status]}${c.run.reason ? `（${md(c.run.reason)}）` : ''}` : '- 直近の再生: （出力に含めていない、または未実行）',
-    '- 再生結果は「再生で観測した結果」であり、業務処理の完了・成功を意味しない。待機条件は画面の状態の観測で、記録時の操作間隔は待機に使っていない。',
+    '- 再生結果は「再生で観測した結果」であり、業務処理の完了・成功を意味しない。待機条件は画面の状態の観測で、記録時の操作間隔は待機に使っていない。ただし「指定した時間」（`delay`）は人が決めた時間を待つだけで、画面の状態は確かめていない。',
     '- 変数の実行時の値はこのZIPに含めていない（機密の変数は値を保存していない）。', '');
   const fails = c.records.filter((r) => ['failed', 'skipped'].includes(r.artifacts.screenshot.status) || ['failed', 'skipped'].includes(r.artifacts.dom.status) || r.kind === 'notice');
   L.push('## 取得できなかった情報', '');

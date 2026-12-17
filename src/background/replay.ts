@@ -8,7 +8,7 @@
 import { SCHEMA_VERSION, newId, type FrameHop, type WaitCondition } from '../shared/types';
 import { getScenario, listReplayRuns, listScenarios, listSteps, patchReplayRun, putReplayRun } from '../shared/db';
 import {
-  RELOAD_AS_GET_NOTE, SENSITIVE_TEMPLATE_REASON, buildReplayPlan, initialResults, planVariableNames, preflight, recordVariableValues, resolveAction,
+  RELOAD_AS_GET_NOTE, SENSITIVE_TEMPLATE_REASON, buildReplayPlan, delayOf, delayOutcome, initialResults, planVariableNames, preflight, recordVariableValues, resolveAction,
   type ActedState, type ReplayAction, type ReplayRun, type ReplayRunStatus, type ReplayStepResult, type ResolvedReplayAction, type WaitOutcome,
 } from '../shared/replay';
 import {
@@ -18,7 +18,7 @@ import {
 import { KIND_LABEL } from '../shared/types';
 import type { ReplayFrameProbe, ReplayFrameSeen, ReplaySelector } from '../shared/replay';
 import { describePath, matchFrame, type FrameCandidate } from './replayFrames';
-import { DiagLog, classifyInjectError, decideRunReply, documentChanged, isSameDocumentNavigation, missingOrigin, originOf, reloadTarget, clickMarkedInMainWorld, stepEntryMode, stopMode, stoppedStepResult, type DocIds } from './replayLogic';
+import { DiagLog, classifyInjectError, decideRunReply, documentChanged, isSameDocumentNavigation, missingOrigin, originOf, reloadTarget, clickMarkedInMainWorld, shouldBreak, stepEntryMode, stopMode, stoppedStepResult, type DocIds } from './replayLogic';
 
 const iso = (ms: number = Date.now()) => new Date(ms).toISOString();
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -298,6 +298,13 @@ async function waitNavigated(tabId: number, epoch0: number, deadline: number, ct
  */
 async function pageWait(r: ActiveReplay, cond: WaitCondition, frame: FrameHop[], deadline: number, ctx: ExecCtx, opts: { frameUrl?: string; frameGoneFallback?: boolean } = {}): Promise<({ wo: WaitOutcome; usedTop?: boolean }) | { ready: Extract<Ready, { ok: false }> } | { error: string }> {
   if (cond.kind === 'none') return { wo: { kind: 'none', status: 'not-applicable' } };
+  if (cond.kind === 'delay') {
+    // 指定時間の待機はページに問い合わせず、ここで待つ（待つ間にページが切り替わっても数え直さない）
+    const ms = delayOf(cond);
+    ctx.diag.add(`指定した時間を待つ: ${ms}ms（画面の状態は確かめない）`);
+    await nap(ms, ctx);
+    return { wo: delayOutcome(ms) };
+  }
   let path = cond.kind === 'url-matches' ? [] : frame;
   let usedTop = false;
   const t0 = Date.now();
@@ -495,7 +502,9 @@ async function execStep(r: ActiveReplay, a: ReplayAction, ctx: ExecCtx): Promise
     const msg: ToReplayMsg = { t: 'replay:run', runId: r.runId, attemptId, action: { ...action, timeoutMs: remaining } };
     let failedSend = false;
     let sendError = '';
-    const reply = await race(withTimeout((chrome.tabs.sendMessage(r.tabId, msg, sendTarget(f)) as Promise<ReplayRunReply | undefined>).catch((e) => { failedSend = true; sendError = String((e as Error)?.message || e); return undefined; }), remaining + REPLY_GRACE_MS + 1500), ctx);
+    // 指定時間の待機（delay）は、対象要素を探す上限時間（timeoutMs）には足さず、応答を待つ時間にだけ足す
+    // （上限時間を延ばすと、遅れて現れた要素まで操作してしまうため）。ページ側は操作の後に、上限時間とは別にこの時間を待つ
+    const reply = await race(withTimeout((chrome.tabs.sendMessage(r.tabId, msg, sendTarget(f)) as Promise<ReplayRunReply | undefined>).catch((e) => { failedSend = true; sendError = String((e as Error)?.message || e); return undefined; }), remaining + delayOf(action.wait) + REPLY_GRACE_MS + 1500), ctx);
     // 文書の切り替わりは documentId で判断する（フレーム内の読み込みでタブの状態が変わっても、トップの文書が同じなら切り替わりではない）
     const ch = documentChanged(before, await currentDocIds(r.tabId, f.frameId), (await currentEpoch()) !== epoch);
     if (reply === 'timeout') ctx.diag.add('操作の応答が上限時間内に届かなかった');
@@ -592,6 +601,19 @@ async function drive(): Promise<void> {
       if (r.status !== 'running') break;
       if (r.position >= r.plan.length) { await finish(r, 'completed'); break; }
       const action = r.plan[r.position];
+      if (shouldBreak(r)) {
+        // 人が指定した停止位置。この手順は実行せずに一時停止する
+        await withLock(async () => {
+          const cur = await getR();
+          if (!cur || cur.runId !== r.runId || cur.status !== 'running' || cur.position !== r.position) return;
+          cur.status = 'paused';
+          cur.waitReason = { code: 'breakpoint', stepId: action.stepId, message: `停止位置（手順 ${action.seq} の前）で一時停止した。手順 ${action.seq} はまだ実行していない` };
+          await setRunStatus(r.runId, 'paused');
+          await setR(cur);
+        });
+        notify();
+        continue;
+      }
       const startedAt = iso();
       await putResult(r.runId, action.index, { stepId: action.stepId, status: 'pending', startedAt });
       notify();
@@ -789,6 +811,7 @@ export async function onReplayUi(msg: ReplayUiMsg): Promise<ReplayUiReply> {
           const observeOnly = !!a && stepEntryMode(r, a) === 'observe-only';
           await putResult(r.runId, r.position, { stepId: a.stepId, status: 'pending', startedAt: iso(), ...(observeOnly ? { acted: 'yes' as const, detail: '操作は実行済み。再開後は操作せず、待機条件の観測から続ける' } : {}) });
         }
+        r.breakPassed = r.position; // 人が続行を指示した位置の停止位置では、もう一度は止めない
         r.status = 'running'; r.waitReason = undefined; r.stepMode = msg.t === 'ui:replay-step'; // resume は連続実行に戻す
         await setR(r); await setRunStatus(r.runId, 'running');
         return { ok: true, replay: r };
