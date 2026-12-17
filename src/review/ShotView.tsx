@@ -24,7 +24,9 @@ export function ShotView({ step, art, fallback, edit, onChanged }: { edit: boole
   const [draft, setDraft] = useState<Rect | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => { setNat(null); setMode(null); setDraft(null); }, [art?.id, edit]);
+  useEffect(() => { setNat(null); }, [art?.id]);
+  // 画面の切り替えでは編集の途中の状態だけを消す。画像は同じで load が再び起きないため、大きさは残す
+  useEffect(() => { setMode(null); setDraft(null); start.current = null; }, [art?.id, edit]);
 
   if (!art) {
     return (

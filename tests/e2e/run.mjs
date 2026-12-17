@@ -465,6 +465,9 @@ try {
   await review.waitForSelector('[data-testid="shot"] img');
   // 塗りつぶしは操作後の画面に付ける（既定の表示は押下時の画面）
   if (await review.locator('[data-testid="shot-kind-after"]').count()) { await review.click('[data-testid="shot-kind-after"]'); await sleep(200); }
+  // 同じ画像のまま画面を切り替えても、塗りつぶしができる（画像の読み込みは再び起きない）
+  await review.click('[data-testid="mode-view"]'); await sleep(200);
+  await review.click('[data-testid="mode-export"]'); await sleep(200);
   await review.click('[data-testid="btn-mask"]');
   const box = await review.locator('[data-testid="shot"]').boundingBox();
   await review.mouse.move(box.x + box.width * 0.10, box.y + box.height * 0.20);
