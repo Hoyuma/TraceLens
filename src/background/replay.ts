@@ -7,6 +7,7 @@
 // - 判断の部分（注入エラーの分類、再開時に操作するか、停止の確定、応答の扱い、同一文書内の移動）は replayLogic.ts。
 import { SCHEMA_VERSION, newId, type FrameHop, type WaitCondition } from '../shared/types';
 import { getScenario, listReplayRuns, listScenarios, listSteps, patchReplayRun, putReplayRun } from '../shared/db';
+import { createStateCache } from '../shared/stateCache';
 import {
   RELOAD_AS_GET_NOTE, SENSITIVE_TEMPLATE_REASON, buildReplayPlan, delayOf, delayOutcome, initialResults, planVariableNames, preflight, recordVariableValues, resolveAction,
   type ActedState, type ReplayAction, type ReplayRun, type ReplayRunStatus, type ReplayStepResult, type ResolvedReplayAction, type WaitOutcome,
@@ -48,15 +49,13 @@ const PROBE_TIMEOUT_MS = 1_500;
 const FRAME_GONE_FALLBACK_MS = 1_500;
 
 // ---- 状態 -------------------------------------------------------------------
-let cache: ActiveReplay | null | undefined;
-async function getR(): Promise<ActiveReplay | null> {
-  if (cache === undefined) cache = ((await chrome.storage.session.get(REPLAY_STATE_KEY))[REPLAY_STATE_KEY] as ActiveReplay | undefined) ?? null;
-  return cache;
-}
-async function setR(r: ActiveReplay | null): Promise<void> {
-  cache = r;
-  if (r) await chrome.storage.session.set({ [REPLAY_STATE_KEY]: r }); else await chrome.storage.session.remove(REPLAY_STATE_KEY);
-}
+// 起動直後に同時に読まれても読み込みは 1 回だけ（後から終わった読み込みで、書き換えた状態を巻き戻さないため）
+const state = createStateCache<ActiveReplay | null>(
+  async () => ((await chrome.storage.session.get(REPLAY_STATE_KEY))[REPLAY_STATE_KEY] as ActiveReplay | undefined) ?? null,
+  async (r) => { if (r) await chrome.storage.session.set({ [REPLAY_STATE_KEY]: r }); else await chrome.storage.session.remove(REPLAY_STATE_KEY); },
+);
+const getR = (): Promise<ActiveReplay | null> => state.get();
+const setR = (r: ActiveReplay | null): Promise<void> => state.set(r);
 let lock: Promise<unknown> = Promise.resolve();
 /** 状態の読み書きを直列化する（実行中の手順を待たない短い処理だけをここで行う） */
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
