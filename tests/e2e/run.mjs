@@ -774,14 +774,22 @@ try {
   await sleep(500);
   const r4 = await send({ t: 'ui:replay-start', scenarioId: scId, tabId: recTabId, mode: 'range', fromStepId: dateStepR.id, variableValues: {} });
   await sleep(300);
-  await send({ t: 'ui:replay-pause' });
-  // 一時停止の要求の時点で実行中だった手順は最後まで実行される（位置が 1 つ進むことがある）。その後は進まないことを確かめる
+  const pr4 = await send({ t: 'ui:replay-pause' });
+  // 一時停止の要求の時点で実行中だった手順は最後まで実行される（位置が 1 つ進むことがある）。その後は進まないことを確かめる。
+  // 基準は「要求を受け付けた時点の位置」（応答の position）。要求が届く時刻は環境で変わり（応答の往復だけで数百 ms）、
+  // 1 手順目が終わった後に届くこともあるため、固定の位置（<= 1）とは比べない（docs/verification.md 参照）
+  const k4 = pr4?.replay?.position;
   await waitReplay((r) => r?.status === 'paused' && r.waitReason?.code === 'paused-by-user');
   await sleep(2000);
   const p4 = (await send({ t: 'ui:replay-state' })).replay;
   await sleep(2000);
   const p4b = (await send({ t: 'ui:replay-state' })).replay;
-  check('P14', '一時停止すると、実行中の手順の後で止まり、それ以上進まない', r4?.ok && p4.status === 'paused' && p4.position === p4b.position && p4.position <= 1 && p4.position < p4.plan.length, JSON.stringify({ a: p4.position, b: p4b.position, n: p4.plan.length }));
+  const res4 = (await replayRuns(scId)).at(-1).results;
+  check('P14', '一時停止すると、実行中の手順の後で止まり、それ以上進まない（止まった位置は、要求を受け付けた位置か、その次）',
+    r4?.ok && pr4?.ok && pr4.replay.status === 'paused' && Number.isInteger(k4)
+      && p4.status === 'paused' && p4.position === p4b.position && (p4.position === k4 || p4.position === k4 + 1) && p4.position < p4.plan.length
+      && res4.slice(0, p4.position).every((x) => x.status === 'ok' || x.status === 'skipped') && res4.slice(p4.position).every((x) => x.status === 'pending' && !x.endedAt),
+    JSON.stringify({ k: k4, a: p4.position, b: p4b.position, n: p4.plan.length, res: res4.map((x) => x.status) }));
   await send({ t: 'ui:replay-resume' });
   await waitReplay((r) => r === null, 60000);
   runs = await replayRuns(scId);
